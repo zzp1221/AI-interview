@@ -20,7 +20,7 @@ public class ApiNoCacheFilter extends OncePerRequestFilter {
             response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0, private");
             response.setHeader("Pragma", "no-cache");
             response.setDateHeader("Expires", 0);
-            response.setHeader("Vary", "Authorization");
+            response.addHeader("Vary", "Cookie");
         }
         filterChain.doFilter(request, response);
     }

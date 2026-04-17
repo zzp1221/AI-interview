@@ -14,7 +14,7 @@ spring:
   datasource:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:interview_guide}
     username: ${POSTGRES_USER:postgres}
-    password: ${POSTGRES_PASSWORD:123456}
+    password: ${POSTGRES_PASSWORD:}
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -49,7 +49,7 @@ spring:
   ai:
     openai:
       base-url: https://dashscope.aliyuncs.com/compatible-mode
-      api-key: ${AI_BAILIAN_API_KEY:sk-60da8a172d39410c91f36e17b7e533c1}
+      api-key: ${AI_BAILIAN_API_KEY:}
       chat:
         options:
           model: qwen3.5-plus
@@ -103,10 +103,8 @@ app:
     # RustFS (S3兼容) 存储配置
   storage:
     endpoint: ${APP_STORAGE_ENDPOINT:http://localhost:9000}
-    #access-key: ${APP_STORAGE_ACCESS_KEY:NXHybAmQwuB3E6jbEjHJ}
-    access-key: ${APP_STORAGE_ACCESS_KEY:TSmbFNHDo3GIsVxQrjMa}
-    #secret-key: ${APP_STORAGE_SECRET_KEY:C36OLbN6xCAm60K1GJ8IzeM8GnVmfmtskkv7Qg7X}
-    secret-key: ${APP_STORAGE_SECRET_KEY:LmcSCru7V894hbDjW16oRYE2I0MXlZnHQ3igakGe}
+    access-key: ${APP_STORAGE_ACCESS_KEY:}
+    secret-key: ${APP_STORAGE_SECRET_KEY:}
     bucket: ${APP_STORAGE_BUCKET:interview-guide}
     region: ${APP_STORAGE_REGION:us-east-1}
 

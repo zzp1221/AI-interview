@@ -19,6 +19,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/ai/interview/login",
                         "/ai/interview/registant",
+                        "/ai/interview/logout",
                         "/error"
                 );
     }

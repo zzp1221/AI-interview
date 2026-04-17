@@ -9,59 +9,15 @@ interface Result<T = unknown> {
   data: T;
 }
 
-const baseURL = import.meta.env.PROD ? '' : 'http://localhost:8081';
-
-const USER_ID_HEADER = 'X-User-Id';
-const AUTH_USER_STORAGE_KEY = 'auth_user';
-const AUTH_SESSION_STORAGE_KEY = 'auth_session';
-
 const instance: AxiosInstance = axios.create({
-  baseURL,
   timeout: 60000,
 });
 
-export function getCurrentUserId(): string {
-  if (typeof window === 'undefined') {
-    return '';
-  }
-  if (window.sessionStorage.getItem(AUTH_SESSION_STORAGE_KEY) !== '1') {
-    return '';
-  }
-  const storedUserId = window.localStorage.getItem('userId')?.trim();
-  if (storedUserId) {
-    return storedUserId;
-  }
-
-  const rawAuthUser = window.localStorage.getItem(AUTH_USER_STORAGE_KEY);
-  if (!rawAuthUser) {
-    return '';
-  }
-
-  try {
-    const authUser = JSON.parse(rawAuthUser) as { id?: number | string };
-    const id = authUser?.id;
-    if (id === undefined || id === null) {
-      return '';
-    }
-    const parsed = String(id).trim();
-    if (!parsed) {
-      return '';
-    }
-    window.localStorage.setItem('userId', parsed);
-    return parsed;
-  } catch {
-    return '';
+export class RequestError extends Error {
+  constructor(public readonly code: number, message: string) {
+    super(message);
   }
 }
-
-instance.interceptors.request.use((config) => {
-  const userId = getCurrentUserId();
-  if (userId) {
-    config.headers = config.headers ?? {};
-    config.headers[USER_ID_HEADER] = userId;
-  }
-  return config;
-});
 
 /**
  * 响应拦截器
@@ -82,7 +38,7 @@ instance.interceptors.response.use(
         return response;
       }
       // 失败：直接抛出 message
-      return Promise.reject(new Error(result.message || '请求失败'));
+      return Promise.reject(new RequestError(result.code, result.message || '请求失败'));
     }
     
     // 非 Result 格式，直接返回
@@ -95,7 +51,7 @@ instance.interceptors.response.use(
       // 尝试解析 Result 格式
       if (data && typeof data === 'object' && 'code' in data && 'message' in data) {
         const result = data as Result;
-        return Promise.reject(new Error(result.message || '请求失败'));
+        return Promise.reject(new RequestError(result.code, result.message || '请求失败'));
       }
       // 响应格式不对
       return Promise.reject(new Error('请求失败，请重试'));

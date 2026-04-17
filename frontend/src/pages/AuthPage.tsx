@@ -42,13 +42,11 @@ export default function AuthPage({ onAuthSuccess }: AuthPageProps) {
     setError('');
     try {
       const payload = { username: username.trim(), password };
-      const res =
-        mode === 'login'
-          ? await authApi.login(payload)
-          : await authApi.register(payload);
-      localStorage.setItem('auth_user', JSON.stringify(res.user));
-      localStorage.setItem('userId', String(res.user.id));
-      sessionStorage.setItem('auth_session', '1');
+      if (mode === 'login') {
+        await authApi.login(payload);
+      } else {
+        await authApi.register(payload);
+      }
       onAuthSuccess();
     } catch (err) {
       setError(getErrorMessage(err));
