@@ -7,17 +7,23 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.config.YamlMapFactoryBean;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class InterviewSkillService {
@@ -25,24 +31,30 @@ public class InterviewSkillService {
     public static final String CUSTOM_SKILL_ID = "custom";
     private static final int MIN_JD_LENGTH = 50;
     private static final Pattern NON_WORD = Pattern.compile("[^A-Z0-9]+");
+    private static final String SHARED_PREFIX = "shared/";
+    private static final String SHARED_PATH = "classpath:skills/shared/*.md";
+    private static final String PRESET_META_PATH = "classpath:skills/presets/*/skill.meta.yml";
 
     private final ChatClient chatClient;
     private final StructuredOutputInvoker structuredOutputInvoker;
     private final PromptTemplate jdParsePromptTemplate;
     private final BeanOutputConverter<CategoryListDTO> outputConverter;
     private final Map<String, SkillDTO> presetSkills;
+    private final Map<String, String> sharedReferences;
     private final String referenceFileList;
 
     public InterviewSkillService(
             ChatClient.Builder chatClientBuilder,
             StructuredOutputInvoker structuredOutputInvoker,
+            ObjectMapper objectMapper,
             @Value("classpath:prompts/jd-parse-system.st") Resource jdParsePrompt
     ) throws IOException {
         this.chatClient = chatClientBuilder.build();
         this.structuredOutputInvoker = structuredOutputInvoker;
         this.jdParsePromptTemplate = new PromptTemplate(jdParsePrompt.getContentAsString(StandardCharsets.UTF_8));
         this.outputConverter = new BeanOutputConverter<>(CategoryListDTO.class);
-        this.presetSkills = buildPresetSkills();
+        this.presetSkills = loadPresetSkills(objectMapper);
+        this.sharedReferences = readSharedReferences();
         this.referenceFileList = buildReferenceFileList();
     }
 
@@ -108,7 +120,8 @@ public class InterviewSkillService {
             }
             String label = (c.label() == null || c.label().isBlank()) ? key : c.label().trim();
             String priority = normalizePriority(c.priority());
-            dedup.putIfAbsent(key, new CategoryDTO(key, label, priority, c.ref(), c.shared()));
+            String ref = findReference(key, c.ref());
+            dedup.putIfAbsent(key, new CategoryDTO(key, label, priority, ref, ref != null));
             if (dedup.size() >= 7) {
                 break;
             }
@@ -136,10 +149,31 @@ public class InterviewSkillService {
         if (text.contains("react") || text.contains("vue") || text.contains("前端")) {
             categories.add(new CategoryDTO("FRONTEND", "前端工程", "NORMAL", "react-vue.md", true));
         }
-        while (categories.size() < 3) {
+        if (categories.size() < 3) {
             categories.add(new CategoryDTO("SYSTEM_DESIGN", "系统设计", "NORMAL", "system-design-scenarios.md", true));
         }
-        return categories.stream().distinct().limit(7).toList();
+        if (categories.size() < 3) {
+            categories.add(new CategoryDTO("NETWORK", "网络与操作系统", "NORMAL", "network-os.md", true));
+        }
+        return categories;
+    }
+
+    public String findReference(String categoryKey, String proposedRef) {
+        String normalizedKey = normalizeKey(categoryKey, null);
+        for (SkillDTO skill : presetSkills.values()) {
+            for (CategoryDTO category : skill.categories()) {
+                if (normalizedKey.equals(category.key()) && category.ref() != null
+                        && sharedReferences.containsKey(category.ref())) {
+                    return category.ref();
+                }
+            }
+        }
+        String ref = normalizeRef(proposedRef);
+        return sharedReferences.containsKey(ref) ? ref : null;
+    }
+
+    public String referenceContent(String ref) {
+        return sharedReferences.getOrDefault(ref, "");
     }
 
     private String normalizePriority(String priority) {
@@ -158,71 +192,184 @@ public class InterviewSkillService {
         return upper;
     }
 
-    private Map<String, SkillDTO> buildPresetSkills() {
+    private Map<String, SkillDTO> loadPresetSkills(ObjectMapper objectMapper) {
         LinkedHashMap<String, SkillDTO> map = new LinkedHashMap<>();
-        map.put("java-backend", new SkillDTO(
-                "java-backend",
-                "Java 后端",
-                "面向 Java 后端岗位的综合面试方向",
+        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+        try {
+            Resource[] metas = resolver.getResources(PRESET_META_PATH);
+            for (Resource meta : metas) {
+                YamlMapFactoryBean yaml = new YamlMapFactoryBean();
+                yaml.setResources(meta);
+                PresetMeta presetMeta = objectMapper.convertValue(yaml.getObject(), PresetMeta.class);
+                if (presetMeta == null || presetMeta.id() == null || presetMeta.id().isBlank()) {
+                    continue;
+                }
+                String description = readSkillDescription(presetMeta.id());
+                List<CategoryDTO> categories = buildCategoriesFromMeta(presetMeta);
+                map.put(presetMeta.id(), new SkillDTO(
+                        presetMeta.id(),
+                        presetMeta.name() == null || presetMeta.name().isBlank() ? presetMeta.id() : presetMeta.name(),
+                        description,
+                        categories,
+                        true,
+                        null
+                ));
+            }
+        } catch (IOException e) {
+            // ignore and fallback
+        }
+        if (!map.isEmpty()) {
+            return map;
+        }
+        return buildFallbackPresetSkills();
+    }
+
+    private Map<String, SkillDTO> buildFallbackPresetSkills() {
+        LinkedHashMap<String, SkillDTO> map = new LinkedHashMap<>();
+        map.put("java-backend", new SkillDTO("java-backend", "Java 后端", "面向 Java 后端岗位的综合面试方向",
                 List.of(
                         new CategoryDTO("JAVA_BASIC", "Java基础", "CORE", "java.md", true),
                         new CategoryDTO("SPRING", "Spring体系", "CORE", "spring.md", true),
                         new CategoryDTO("MYSQL", "MySQL", "NORMAL", "mysql.md", true),
                         new CategoryDTO("REDIS", "Redis", "NORMAL", "redis.md", true),
                         new CategoryDTO("SYSTEM_DESIGN", "系统设计", "NORMAL", "system-design-scenarios.md", true)
-                ),
-                true,
-                null
-        ));
-        map.put("frontend", new SkillDTO(
-                "frontend",
-                "前端工程",
-                "面向前端工程岗位的综合面试方向",
+                ), true, null));
+        map.put("frontend", new SkillDTO("frontend", "前端工程", "面向前端工程岗位的综合面试方向",
                 List.of(
                         new CategoryDTO("JAVASCRIPT", "JavaScript/TypeScript", "CORE", "javascript.md", true),
                         new CategoryDTO("REACT_VUE", "React/Vue", "CORE", "react-vue.md", true),
                         new CategoryDTO("BROWSER", "浏览器原理", "NORMAL", "browser.md", true),
                         new CategoryDTO("NETWORK", "网络基础", "NORMAL", "network-os.md", true),
                         new CategoryDTO("SYSTEM_DESIGN", "系统设计", "NORMAL", "system-design-scenarios.md", true)
-                ),
-                true,
-                null
-        ));
-        map.put("python-backend", new SkillDTO(
-                "python-backend",
-                "Python 后端",
-                "面向 Python 后端岗位的综合面试方向",
+                ), true, null));
+        map.put("python-backend", new SkillDTO("python-backend", "Python 后端", "面向 Python 后端岗位的综合面试方向",
                 List.of(
                         new CategoryDTO("PYTHON_BASIC", "Python基础", "CORE", "python-basic.md", true),
                         new CategoryDTO("DJANGO_FLASK", "Django/Flask", "CORE", "django-flask.md", true),
                         new CategoryDTO("DATABASE", "数据库", "NORMAL", "database.md", true),
                         new CategoryDTO("REDIS", "Redis", "NORMAL", "redis.md", true),
-                        new CategoryDTO("SYSTEM_DESIGN", "系统设计", "NORMAL", "system-design-scenarios.md", true)
-                ),
-                true,
-                null
-        ));
+                        new CategoryDTO("DISTRIBUTED", "分布式", "NORMAL", "distributed.md", true)
+                ), true, null));
         return map;
     }
 
     private String buildReferenceFileList() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("| 文件名 | 范围 | 覆盖内容 |\n");
-        sb.append("|--------|------|----------|\n");
-        sb.append("| java.md | shared | Java 基础与核心机制 |\n");
-        sb.append("| spring.md | shared | Spring 生态与原理 |\n");
-        sb.append("| mysql.md | shared | MySQL 设计与优化 |\n");
-        sb.append("| redis.md | shared | Redis 场景与原理 |\n");
-        sb.append("| javascript.md | shared | JavaScript 语言机制 |\n");
-        sb.append("| react-vue.md | shared | React/Vue 工程实践 |\n");
-        sb.append("| browser.md | shared | 浏览器与渲染机制 |\n");
-        sb.append("| system-design-scenarios.md | shared | 系统设计场景 |\n");
-        sb.append("| python-basic.md | shared | Python 语言基础 |\n");
-        sb.append("| django-flask.md | shared | Python Web 框架 |\n");
-        sb.append("| database.md | shared | 通用数据库能力 |\n");
-        sb.append("| network-os.md | shared | 网络与操作系统 |\n");
-        sb.append("| distributed.md | shared | 分布式通识 |\n");
-        return sb.toString();
+        StringBuilder table = new StringBuilder("| 文件名 | 范围 | 覆盖内容 |\n|--------|------|----------|\n");
+        sharedReferences.forEach((name, content) -> {
+            String title = content.lines().findFirst().orElse(name).replaceFirst("^#+\\s*", "");
+            table.append("| ").append(name).append(" | shared | ").append(title).append(" |\n");
+        });
+        return table.toString();
+    }
+
+    private Map<String, String> readSharedReferences() {
+        Map<String, String> references = new java.util.TreeMap<>();
+        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+        try {
+            for (Resource file : resolver.getResources(SHARED_PATH)) {
+                if (file.getFilename() != null) {
+                    references.put(file.getFilename(), file.getContentAsString(StandardCharsets.UTF_8).strip());
+                }
+            }
+        } catch (IOException e) {
+            org.slf4j.LoggerFactory.getLogger(InterviewSkillService.class).warn("加载面试参考资料失败", e);
+        }
+        return references;
+    }
+
+    private String readSkillDescription(String skillId) {
+        String path = "classpath:skills/presets/" + skillId + "/SKILL.md";
+        Resource resource = new PathMatchingResourcePatternResolver().getResource(path);
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String trimmed = line.trim();
+                if (trimmed.isBlank() || trimmed.startsWith("#")) {
+                    continue;
+                }
+                return trimmed;
+            }
+        } catch (IOException ignored) {
+        }
+        return "面向 " + skillId + " 岗位的综合面试方向";
+    }
+
+    private List<CategoryDTO> buildCategoriesFromRefs(List<String> refs) {
+        if (refs == null || refs.isEmpty()) {
+            return List.of(new CategoryDTO("PROJECT", "项目经验", "CORE", "distributed.md", true));
+        }
+        List<CategoryDTO> categories = new ArrayList<>();
+        for (int i = 0; i < refs.size(); i++) {
+            String raw = refs.get(i);
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String file = normalizeRef(raw);
+            String base = file.endsWith(".md") ? file.substring(0, file.length() - 3) : file;
+            String key = normalizeKey(base, base);
+            String label = humanizeLabel(base);
+            categories.add(new CategoryDTO(key, label, i < 2 ? "CORE" : "NORMAL", file, true));
+        }
+        if (categories.isEmpty()) {
+            categories.add(new CategoryDTO("PROJECT", "项目经验", "CORE", "distributed.md", true));
+        }
+        return categories;
+    }
+
+    private List<CategoryDTO> buildCategoriesFromMeta(PresetMeta presetMeta) {
+        if (presetMeta.categories() != null && !presetMeta.categories().isEmpty()) {
+            List<CategoryDTO> normalized = new ArrayList<>();
+            for (CategoryDTO item : presetMeta.categories()) {
+                if (item == null) {
+                    continue;
+                }
+                String key = normalizeKey(item.key(), item.label());
+                if (key.isBlank()) {
+                    continue;
+                }
+                String label = (item.label() == null || item.label().isBlank()) ? key : item.label().trim();
+                String priority = normalizePriority(item.priority());
+                String ref = item.ref() == null || item.ref().isBlank() ? null : normalizeRef(item.ref());
+                Boolean shared = item.shared() == null ? Boolean.TRUE : item.shared();
+                normalized.add(new CategoryDTO(key, label, priority, ref, shared));
+            }
+            if (!normalized.isEmpty()) {
+                return normalized;
+            }
+        }
+        return buildCategoriesFromRefs(presetMeta.refs());
+    }
+
+    private String humanizeLabel(String slug) {
+        Map<String, String> known = new HashMap<>();
+        known.put("java", "Java基础");
+        known.put("spring", "Spring体系");
+        known.put("mysql", "MySQL");
+        known.put("redis", "Redis");
+        known.put("javascript", "JavaScript");
+        known.put("react-vue", "React/Vue");
+        known.put("browser", "浏览器原理");
+        known.put("network-os", "网络与操作系统");
+        known.put("python-basic", "Python基础");
+        known.put("django-flask", "Django/Flask");
+        known.put("database", "数据库");
+        known.put("distributed", "分布式");
+        known.put("system-design-scenarios", "系统设计");
+        if (known.containsKey(slug)) {
+            return known.get(slug);
+        }
+        return slug.replace("-", " ");
+    }
+
+    private String normalizeRef(String rawRef) {
+        if (rawRef == null || rawRef.isBlank()) {
+            return rawRef;
+        }
+        String ref = rawRef.trim();
+        return ref.startsWith(SHARED_PREFIX) ? ref.substring(SHARED_PREFIX.length()) : ref;
+    }
+
+    private record PresetMeta(String id, String name, List<String> refs, List<CategoryDTO> categories) {
     }
 
     private record CategoryListDTO(List<CategoryDTO> categories) {

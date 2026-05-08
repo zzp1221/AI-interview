@@ -1,5 +1,31 @@
-﻿id: java-backend
+id: java-backend
 name: Java 后端
+categories:
+  - key: JAVA_BASIC
+    label: Java基础
+    priority: CORE
+    ref: shared/java.md
+    shared: true
+  - key: SPRING
+    label: Spring体系
+    priority: CORE
+    ref: shared/spring.md
+    shared: true
+  - key: MYSQL
+    label: MySQL
+    priority: NORMAL
+    ref: shared/mysql.md
+    shared: true
+  - key: REDIS
+    label: Redis
+    priority: NORMAL
+    ref: shared/redis.md
+    shared: true
+  - key: SYSTEM_DESIGN
+    label: 系统设计
+    priority: NORMAL
+    ref: shared/system-design-scenarios.md
+    shared: true
 refs:
   - shared/java.md
   - shared/spring.md
