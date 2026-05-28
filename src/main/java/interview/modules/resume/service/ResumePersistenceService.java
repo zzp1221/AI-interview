@@ -7,6 +7,7 @@ import tools.jackson.databind.ObjectMapper;
 import interview.common.security.CurrentUserProvider;
 import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
+import interview.common.model.AsyncTaskStatus;
 import interview.infrastructure.file.FileHashService;
 import interview.infrastructure.mapper.ResumeMapper;
 import interview.modules.interview.model.ResumeAnalysisResponse;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -54,9 +56,7 @@ public class ResumePersistenceService {
             
             if (existing.isPresent()) {
                 log.info("检测到重复简历: userId={}, hash={}", userId, fileHash);
-                ResumeEntity resume = existing.get();
-                resume.incrementAccessCount();
-                resumeRepository.save(resume);
+                resumeRepository.recordAccess(existing.get().getId(), LocalDateTime.now());
             }
             
             return existing;
@@ -100,7 +100,12 @@ public class ResumePersistenceService {
      * 保存简历评测结果
      */
     @Transactional(rollbackFor = Exception.class)
-    public ResumeAnalysisEntity saveAnalysis(ResumeEntity resume, ResumeAnalysisResponse analysis) {
+    public void completeAnalysis(Long resumeId, String attemptId, ResumeAnalysisResponse analysis) {
+        if (resumeRepository.finishAnalysisAttempt(resumeId, AsyncTaskStatus.PROCESSING,
+                attemptId, AsyncTaskStatus.COMPLETED, null, LocalDateTime.now()) != 1) {
+            return;
+        }
+        ResumeEntity resume = resumeRepository.getReferenceById(resumeId);
         try {
             // 使用 MapStruct 映射基础字段
             ResumeAnalysisEntity entity = resumeMapper.toAnalysisEntity(analysis);
@@ -113,8 +118,6 @@ public class ResumePersistenceService {
             ResumeAnalysisEntity saved = analysisRepository.save(entity);
             log.info("简历评测结果已保存: analysisId={}, resumeId={}, score={}",
                     saved.getId(), resume.getId(), analysis.overallScore());
-
-            return saved;
         } catch (JacksonException e) {
             log.error("序列化评测结果失败: {}", e.getMessage(), e);
             throw new BusinessException(ErrorCode.RESUME_ANALYSIS_FAILED, "保存评测结果失败");

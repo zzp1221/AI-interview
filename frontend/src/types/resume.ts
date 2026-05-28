@@ -18,8 +18,10 @@ export interface StorageInfo {
 // 上传API完整响应（异步模式：analysis 可能为空）
 export interface UploadResponse {
   analysis?: ResumeAnalysisResponse;
+  resume?: { id: number; filename: string; analyzeStatus: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' };
   storage: StorageInfo;
   duplicate?: boolean;
+  enqueueAccepted?: boolean;
   message?: string;
 }
 

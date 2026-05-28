@@ -1,7 +1,7 @@
 package interview.modules.resume.service;
 
 import interview.common.ai.StructuredOutputInvoker;
-import interview.common.exception.BusinessException;
+import interview.common.config.ResumeAnalysisProperties;
 import interview.common.exception.ErrorCode;
 import interview.modules.interview.model.ResumeAnalysisResponse;
 import interview.modules.interview.model.ResumeAnalysisResponse.ScoreDetail;
@@ -11,13 +11,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.converter.BeanOutputConverter;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -63,12 +61,18 @@ public class ResumeGradingService {
     public ResumeGradingService(
             ChatClient.Builder chatClientBuilder,
             StructuredOutputInvoker structuredOutputInvoker,
-            @Value("classpath:prompts/resume-analysis-system.st") Resource systemPromptResource,
-            @Value("classpath:prompts/resume-analysis-user.st") Resource userPromptResource) throws IOException {
+            ResumeAnalysisProperties resumeAnalysisProperties,
+            ResourceLoader resourceLoader) throws IOException {
         this.chatClient = chatClientBuilder.build();
         this.structuredOutputInvoker = structuredOutputInvoker;
-        this.systemPromptTemplate = new PromptTemplate(systemPromptResource.getContentAsString(StandardCharsets.UTF_8));
-        this.userPromptTemplate = new PromptTemplate(userPromptResource.getContentAsString(StandardCharsets.UTF_8));
+        this.systemPromptTemplate = new PromptTemplate(
+                resourceLoader.getResource(resumeAnalysisProperties.getPrompt().getSystem())
+                        .getContentAsString(StandardCharsets.UTF_8)
+        );
+        this.userPromptTemplate = new PromptTemplate(
+                resourceLoader.getResource(resumeAnalysisProperties.getPrompt().getUser())
+                        .getContentAsString(StandardCharsets.UTF_8)
+        );
         this.outputConverter = new BeanOutputConverter<>(ResumeAnalysisResponseDTO.class);
     }
 
@@ -81,47 +85,15 @@ public class ResumeGradingService {
     public ResumeAnalysisResponse analyzeResume(String resumeText) {
         log.info("开始分析简历，文本长度: {} 字符", resumeText.length());
 
-        try {
-            // 加载系统提示词
-            String systemPrompt = systemPromptTemplate.render();
-
-            // 加载用户提示词并填充变量
-            Map<String, Object> variables = new HashMap<>();
-            variables.put("resumeText", resumeText);
-            String userPrompt = userPromptTemplate.render(variables);
-
-            // 添加格式指令到系统提示词
-            String systemPromptWithFormat = systemPrompt + "\n\n" + outputConverter.getFormat();
-
-            // 调用AI
-            ResumeAnalysisResponseDTO dto;
-            try {
-                dto = structuredOutputInvoker.invoke(
-                        chatClient,
-                        systemPromptWithFormat,
-                        userPrompt,
-                        outputConverter,
-                        ErrorCode.RESUME_ANALYSIS_FAILED,
-                        "简历分析失败：",
-                        "简历分析",
-                        log
-                );
-                log.debug("AI响应解析成功: overallScore={}", dto.overallScore());
-            } catch (Exception e) {
-                log.error("简历分析AI调用失败: {}", e.getMessage(), e);
-                throw new BusinessException(ErrorCode.RESUME_ANALYSIS_FAILED, "简历分析失败：" + e.getMessage());
-            }
-
-            // 转换为业务对象
-            ResumeAnalysisResponse result = convertToResponse(dto, resumeText);
-            log.info("简历分析完成，总分: {}", result.overallScore());
-
-            return result;
-
-        } catch (Exception e) {
-            log.error("简历分析失败: {}", e.getMessage(), e);
-            return createErrorResponse(resumeText, e.getMessage());
-        }
+        String systemPrompt = systemPromptTemplate.render() + "\n\n" + outputConverter.getFormat();
+        String userPrompt = userPromptTemplate.render(Map.of("resumeText", resumeText));
+        ResumeAnalysisResponseDTO dto = structuredOutputInvoker.invoke(
+                chatClient, systemPrompt, userPrompt, outputConverter,
+                ErrorCode.RESUME_ANALYSIS_FAILED, "简历分析失败：", "简历分析", log
+        );
+        ResumeAnalysisResponse result = convertToResponse(dto, resumeText);
+        log.info("简历分析完成，总分: {}", result.overallScore());
+        return result;
     }
 
     /**
@@ -150,22 +122,4 @@ public class ResumeGradingService {
         );
     }
 
-    /**
-     * 创建错误响应
-     */
-    private ResumeAnalysisResponse createErrorResponse(String originalText, String errorMessage) {
-        return new ResumeAnalysisResponse(
-                0,
-                new ScoreDetail(0, 0, 0, 0, 0),
-                "分析过程中出现错误: " + errorMessage,
-                List.of(),
-                List.of(new Suggestion(
-                        "系统",
-                        "高",
-                        "AI分析服务暂时不可用",
-                        "请稍后重试，或检查AI服务是否正常运行"
-                )),
-                originalText
-        );
-    }
 }

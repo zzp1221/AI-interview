@@ -3,18 +3,23 @@ package interview.modules.resume.listener;
 
 import interview.common.async.AbstractStreamConsumer;
 import interview.common.constant.AsyncTaskStreamConstants;
+import interview.common.exception.BusinessException;
+import interview.common.exception.ErrorCode;
 import interview.common.model.AsyncTaskStatus;
 import interview.infrastructure.redis.RedisService;
 import interview.modules.interview.model.ResumeAnalysisResponse;
 import interview.modules.resume.model.ResumeEntity;
 import interview.modules.resume.repository.ResumeRepository;
 import interview.modules.resume.service.ResumeGradingService;
+import interview.modules.resume.service.ResumeParseService;
 import interview.modules.resume.service.ResumePersistenceService;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.stream.StreamMessageId;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 简历分析 Stream 消费者
@@ -27,20 +32,36 @@ public class AnalyzeStreamConsumer extends AbstractStreamConsumer<AnalyzeStreamC
     private final ResumeGradingService gradingService;
     private final ResumePersistenceService persistenceService;
     private final ResumeRepository resumeRepository;
+    private final ResumeParseService parseService;
+    private final AnalyzeStreamProducer producer;
 
     public AnalyzeStreamConsumer(
         RedisService redisService,
         ResumeGradingService gradingService,
         ResumePersistenceService persistenceService,
-        ResumeRepository resumeRepository
+        ResumeRepository resumeRepository,
+        ResumeParseService parseService,
+        AnalyzeStreamProducer producer
     ) {
         super(redisService);
         this.gradingService = gradingService;
         this.persistenceService = persistenceService;
         this.resumeRepository = resumeRepository;
+        this.parseService = parseService;
+        this.producer = producer;
     }
 
-    record AnalyzePayload(Long resumeId, String content) {}
+    static class AnalyzePayload {
+        private final Long resumeId;
+        private final String legacyContent;
+        private final String attemptId = UUID.randomUUID().toString();
+        private boolean claimed;
+
+        AnalyzePayload(Long resumeId, String legacyContent) {
+            this.resumeId = resumeId;
+            this.legacyContent = legacyContent;
+        }
+    }
 
     @Override
     protected String taskDisplayName() {
@@ -70,88 +91,74 @@ public class AnalyzeStreamConsumer extends AbstractStreamConsumer<AnalyzeStreamC
     @Override
     protected AnalyzePayload parsePayload(StreamMessageId messageId, Map<String, String> data) {
         String resumeIdStr = data.get(AsyncTaskStreamConstants.FIELD_RESUME_ID);
-        String content = data.get(AsyncTaskStreamConstants.FIELD_CONTENT);
-        if (resumeIdStr == null || content == null) {
+        try {
+            return new AnalyzePayload(Long.parseLong(resumeIdStr), data.get(AsyncTaskStreamConstants.FIELD_CONTENT));
+        } catch (NumberFormatException e) {
             log.warn("消息格式错误，跳过: messageId={}", messageId);
             return null;
         }
-        return new AnalyzePayload(Long.parseLong(resumeIdStr), content);
     }
 
     @Override
     protected String payloadIdentifier(AnalyzePayload payload) {
-        return "resumeId=" + payload.resumeId();
+        return "resumeId=" + payload.resumeId;
     }
 
     @Override
     protected void markProcessing(AnalyzePayload payload) {
-        updateAnalyzeStatus(payload.resumeId(), AsyncTaskStatus.PROCESSING, null);
+        payload.claimed = resumeRepository.claimAnalysis(payload.resumeId, AsyncTaskStatus.PENDING,
+                AsyncTaskStatus.PROCESSING, payload.attemptId, LocalDateTime.now()) == 1;
     }
 
     @Override
     protected void processBusiness(AnalyzePayload payload) {
-        Long resumeId = payload.resumeId();
-        if (!resumeRepository.existsById(resumeId)) {
-            log.warn("简历已被删除，跳过分析任务: resumeId={}", resumeId);
+        if (!payload.claimed) {
             return;
         }
 
-        ResumeAnalysisResponse analysis = gradingService.analyzeResume(payload.content());
+        Long resumeId = payload.resumeId;
         ResumeEntity resume = resumeRepository.findById(resumeId).orElse(null);
         if (resume == null) {
-            log.warn("简历在分析期间被删除，跳过保存结果: resumeId={}", resumeId);
             return;
         }
-        persistenceService.saveAnalysis(resume, analysis);
+        String content = resume.getResumeText();
+        if (content == null || content.isBlank()) {
+            content = payload.legacyContent;
+            if ((content == null || content.isBlank()) && resume.getStorageKey() != null) {
+                content = parseService.downloadAndParseContent(resume.getStorageKey(), resume.getOriginalFilename());
+            }
+            if (content == null || content.isBlank()) {
+                throw new BusinessException(ErrorCode.RESUME_PARSE_FAILED, "无法获取简历文本内容");
+            }
+            resumeRepository.cacheAnalysisText(resumeId, payload.attemptId, content);
+        }
+        ResumeAnalysisResponse analysis = gradingService.analyzeResume(content);
+        persistenceService.completeAnalysis(resumeId, payload.attemptId, analysis);
     }
 
     @Override
     protected void markCompleted(AnalyzePayload payload) {
-        updateAnalyzeStatus(payload.resumeId(), AsyncTaskStatus.COMPLETED, null);
+        // 分析报告与完成状态由同一个数据库事务写入。
     }
 
     @Override
     protected void markFailed(AnalyzePayload payload, String error) {
-        updateAnalyzeStatus(payload.resumeId(), AsyncTaskStatus.FAILED, error);
+        String message = "简历分析失败，请稍后重试";
+        LocalDateTime now = LocalDateTime.now();
+        if (payload.claimed) {
+            resumeRepository.finishAnalysisAttempt(payload.resumeId, AsyncTaskStatus.PROCESSING,
+                    payload.attemptId, AsyncTaskStatus.FAILED, message, now);
+        } else {
+            resumeRepository.failQueuedAnalysis(payload.resumeId, AsyncTaskStatus.PENDING,
+                    AsyncTaskStatus.FAILED, message, now);
+        }
     }
 
     @Override
     protected void retryMessage(AnalyzePayload payload, int retryCount) {
-        Long resumeId = payload.resumeId();
-        String content = payload.content();
-        try {
-            Map<String, String> message = Map.of(
-                AsyncTaskStreamConstants.FIELD_RESUME_ID, resumeId.toString(),
-                AsyncTaskStreamConstants.FIELD_CONTENT, content,
-                AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(retryCount)
-            );
-
-            redisService().streamAdd(
-                AsyncTaskStreamConstants.RESUME_ANALYZE_STREAM_KEY,
-                message,
-                AsyncTaskStreamConstants.STREAM_MAX_LEN
-            );
-            log.info("简历分析任务已重新入队: resumeId={}, retryCount={}", resumeId, retryCount);
-
-        } catch (Exception e) {
-            log.error("重试入队失败: resumeId={}, error={}", resumeId, e.getMessage(), e);
-            updateAnalyzeStatus(resumeId, AsyncTaskStatus.FAILED, truncateError("重试入队失败: " + e.getMessage()));
-        }
-    }
-
-    /**
-     * 更新分析状态
-     */
-    private void updateAnalyzeStatus(Long resumeId, AsyncTaskStatus status, String error) {
-        try {
-            resumeRepository.findById(resumeId).ifPresent(resume -> {
-                resume.setAnalyzeStatus(status);
-                resume.setAnalyzeError(error);
-                resumeRepository.save(resume);
-                log.debug("分析状态已更新: resumeId={}, status={}", resumeId, status);
-            });
-        } catch (Exception e) {
-            log.error("更新分析状态失败: resumeId={}, status={}, error={}", resumeId, status, e.getMessage(), e);
+        if (!payload.claimed || resumeRepository.finishAnalysisAttempt(payload.resumeId, AsyncTaskStatus.PROCESSING,
+                payload.attemptId, AsyncTaskStatus.PENDING, null, LocalDateTime.now()) == 1) {
+            producer.sendAnalyzeTask(payload.resumeId, retryCount);
         }
     }
 
