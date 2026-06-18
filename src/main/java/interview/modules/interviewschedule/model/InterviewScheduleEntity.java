@@ -2,12 +2,14 @@ package interview.modules.interviewschedule.model;
 
 import interview.modules.user.model.UserEntity;
 import jakarta.persistence.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDateTime;
 
 @Entity
+@DynamicUpdate
 @Table(name = "interview_schedule", indexes = {
-        @Index(name = "idx_schedule_user_time", columnList = "userId,interviewTime"),
+        @Index(name = "idx_schedule_user_time", columnList = "userId,interview_time"),
         @Index(name = "idx_schedule_user_status", columnList = "userId,status")
 })
 public class InterviewScheduleEntity {
