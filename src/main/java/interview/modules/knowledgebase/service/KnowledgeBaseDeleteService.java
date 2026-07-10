@@ -35,7 +35,7 @@ public class KnowledgeBaseDeleteService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteKnowledgeBase(Long userId, Long id) {
         // 1. 获取知识库信息
-        KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdAndUserId(id, userId)
+        KnowledgeBaseEntity kb = knowledgeBaseRepository.findOwnedForDeletion(id, userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在"));
 
         // 2. 删除所有RAG会话中的知识库关联（必须先删除关联，否则外键约束会阻止删除）

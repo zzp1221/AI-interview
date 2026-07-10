@@ -2,11 +2,14 @@ package interview.modules.knowledgebase.repository;
 
 import interview.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.modules.knowledgebase.model.VectorStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -25,6 +28,23 @@ public interface KnowledgeBaseRepository extends JpaRepository<KnowledgeBaseEnti
     Optional<KnowledgeBaseEntity> findByUserIdAndFileHash(Long userId, String fileHash);
 
     Optional<KnowledgeBaseEntity> findByIdAndUserId(Long id, Long userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT k FROM KnowledgeBaseEntity k WHERE k.id = :id")
+    Optional<KnowledgeBaseEntity> findForVectorization(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT k FROM KnowledgeBaseEntity k WHERE k.id = :id AND k.userId = :userId")
+    Optional<KnowledgeBaseEntity> findOwnedForDeletion(@Param("id") Long id, @Param("userId") Long userId);
+
+    @Transactional
+    @Modifying
+    @Query("""
+            UPDATE KnowledgeBaseEntity k SET k.vectorStatus = :next, k.vectorError = :error
+            WHERE k.id = :id AND k.vectorStatus = :current
+            """)
+    int transitionVectorStatus(@Param("id") Long id, @Param("current") VectorStatus current,
+                               @Param("next") VectorStatus next, @Param("error") String error);
 
     /**
      * 检查文件哈希是否存在

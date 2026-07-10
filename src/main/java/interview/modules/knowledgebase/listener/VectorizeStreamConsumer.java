@@ -2,9 +2,13 @@ package interview.modules.knowledgebase.listener;
 
 import interview.common.async.AbstractStreamConsumer;
 import interview.common.constant.AsyncTaskStreamConstants;
+import interview.common.exception.BusinessException;
+import interview.common.exception.ErrorCode;
 import interview.infrastructure.redis.RedisService;
+import interview.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.modules.knowledgebase.model.VectorStatus;
 import interview.modules.knowledgebase.repository.KnowledgeBaseRepository;
+import interview.modules.knowledgebase.service.KnowledgeBaseParseService;
 import interview.modules.knowledgebase.service.KnowledgeBaseVectorService;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.stream.StreamMessageId;
@@ -16,52 +20,26 @@ import java.util.Map;
 public class VectorizeStreamConsumer extends AbstractStreamConsumer<VectorizeStreamConsumer.VectorizePayload> {
     private final KnowledgeBaseVectorService vectorService;
     private final KnowledgeBaseRepository knowledgeBaseRepository;
-
-
-    /**
-     * 更新向量化状态
-     */
-    private void updateVectorStatus(Long kbId, VectorStatus status, String error) {
-        try {
-            knowledgeBaseRepository.findById(kbId).ifPresent(kb -> {
-                kb.setVectorStatus(status);
-                kb.setVectorError(error);
-                knowledgeBaseRepository.save(kb);
-                log.debug("向量化状态已更新: kbId={}, status={}", kbId, status);
-            });
-        } catch (Exception e) {
-            log.error("更新向量化状态失败: kbId={}, status={}, error={}", kbId, status, e.getMessage(), e);
-        }
-    }
+    private final KnowledgeBaseParseService parseService;
 
     protected VectorizeStreamConsumer(
             RedisService redisService,
             KnowledgeBaseVectorService vectorService,
-            KnowledgeBaseRepository knowledgeBaseRepository) {
+            KnowledgeBaseRepository knowledgeBaseRepository,
+            KnowledgeBaseParseService parseService) {
         super(redisService);
         this.vectorService = vectorService;
         this.knowledgeBaseRepository = knowledgeBaseRepository;
-    }
-    record VectorizePayload(Long kbId,String content){}
-
-    @Override
-    public void init() {
-        super.init();
+        this.parseService = parseService;
     }
 
-    @Override
-    public void destroy() {
-        super.destroy();
-    }
+    static final class VectorizePayload {
+        private final Long kbId;
+        private boolean claimed;
 
-    @Override
-    protected String truncateError(String error) {
-        return super.truncateError(error);
-    }
-
-    @Override
-    protected RedisService redisService() {
-        return super.redisService();
+        private VectorizePayload(Long kbId) {
+            this.kbId = kbId;
+        }
     }
 
     @Override
@@ -97,61 +75,83 @@ public class VectorizeStreamConsumer extends AbstractStreamConsumer<VectorizeStr
 
     @Override
     protected void markProcessing(VectorizePayload payload) {
-        updateVectorStatus(payload.kbId(), VectorStatus.PROCESSING,null);
+        payload.claimed = knowledgeBaseRepository.transitionVectorStatus(
+                payload.kbId, VectorStatus.PENDING, VectorStatus.PROCESSING, null) == 1;
     }
 
     @Override
     protected void processBusiness(VectorizePayload payload) {
-        vectorService.vectorizeAndStore(payload.kbId, payload.content);
+        if (!payload.claimed) {
+            return;
+        }
+        KnowledgeBaseEntity knowledgeBase = knowledgeBaseRepository.findById(payload.kbId).orElse(null);
+        if (knowledgeBase == null) {
+            return;
+        }
+        if (knowledgeBase.getStorageKey() == null || knowledgeBase.getStorageKey().isBlank()) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_PARSE_FAILED, "知识库原文件不可用");
+        }
+        String content = parseService.downloadAndParseContent(knowledgeBase.getStorageKey(), knowledgeBase.getOriginalFilename());
+        if (content == null || content.isBlank()) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_PARSE_FAILED, "无法从原文件提取文本");
+        }
+        vectorService.vectorizeAndStore(payload.kbId, content);
     }
 
     @Override
     protected void markCompleted(VectorizePayload payload) {
-        updateVectorStatus(payload.kbId(), VectorStatus.COMPLETED,null);
+        if (payload.claimed) {
+            knowledgeBaseRepository.transitionVectorStatus(payload.kbId, VectorStatus.PROCESSING, VectorStatus.COMPLETED, null);
+        }
     }
 
     @Override
     protected void markFailed(VectorizePayload payload, String error) {
-        updateVectorStatus(payload.kbId(), VectorStatus.FAILED,error);
+        VectorStatus current = payload.claimed ? VectorStatus.PROCESSING : VectorStatus.PENDING;
+        knowledgeBaseRepository.transitionVectorStatus(payload.kbId, current, VectorStatus.FAILED, truncateError(error));
     }
 
     @Override
     protected void retryMessage(VectorizePayload payload, int retryCount) {
         Long kbId = payload.kbId;
-        String content = payload.content;
+        if (payload.claimed && knowledgeBaseRepository.transitionVectorStatus(
+                kbId, VectorStatus.PROCESSING, VectorStatus.PENDING, null) != 1) {
+            return;
+        }
+        payload.claimed = false;
         try {
             Map<String,String> message = Map.of(
                     AsyncTaskStreamConstants.FIELD_KB_ID,kbId.toString(),
-                    AsyncTaskStreamConstants.FIELD_CONTENT,content,
                     AsyncTaskStreamConstants.FIELD_RETRY_COUNT,String.valueOf(retryCount)
             );
 
             redisService().streamAdd(
-                    AsyncTaskStreamConstants.INTERVIEW_EVALUATE_STREAM_KEY,
+                    streamKey(),
                     message,
                     AsyncTaskStreamConstants.STREAM_MAX_LEN
             );
             log.info("向量化任务已重新入队：kbId={},retryCount={}", kbId, retryCount);
         }catch (Exception e) {
             log.error("重试入队失败：kbId={},retryCount={}", kbId, retryCount, e);
-            updateVectorStatus(kbId, VectorStatus.FAILED,e.getMessage());
+            knowledgeBaseRepository.transitionVectorStatus(
+                    kbId, VectorStatus.PENDING, VectorStatus.FAILED, "任务重试投递失败，请在管理页重试");
         }
     }
 
     @Override
     protected VectorizePayload parsePayload(StreamMessageId messageId, Map<String,String> data) {
         String kbIdStr = data.get(AsyncTaskStreamConstants.FIELD_KB_ID);
-        String content = data.get(AsyncTaskStreamConstants.FIELD_CONTENT);
-        if (kbIdStr == null || content == null) {
+        if (kbIdStr == null) {
             log.warn("消息格式错误，跳过：messageId={}", messageId);
             return null;
 
         }
-        return new VectorizePayload(Long.parseLong(kbIdStr), content);
+        try {
+            return new VectorizePayload(Long.parseLong(kbIdStr));
+        } catch (NumberFormatException error) {
+            log.warn("知识库 ID 无效，跳过向量化任务: messageId={}", messageId);
+            return null;
+        }
     }
 
-    @Override
-    protected int parseRetryCount(Map data) {
-        return super.parseRetryCount(data);
-    }
 }

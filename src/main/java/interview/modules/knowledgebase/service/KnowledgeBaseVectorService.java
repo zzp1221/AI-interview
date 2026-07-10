@@ -1,5 +1,7 @@
 package interview.modules.knowledgebase.service;
 
+import interview.modules.knowledgebase.model.KnowledgeBaseEntity;
+import interview.modules.knowledgebase.repository.KnowledgeBaseRepository;
 import interview.modules.knowledgebase.repository.VectorRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -29,9 +31,12 @@ public class KnowledgeBaseVectorService {
     private final VectorStore vectorStore;
     private final TextSplitter textSplitter;
     private final VectorRepository vectorRepository;
-    public KnowledgeBaseVectorService(VectorStore vectorStore, VectorRepository vectorRepository) {
+    private final KnowledgeBaseRepository knowledgeBaseRepository;
+    public KnowledgeBaseVectorService(VectorStore vectorStore, VectorRepository vectorRepository,
+                                      KnowledgeBaseRepository knowledgeBaseRepository) {
         this.vectorStore = vectorStore;
         this.vectorRepository = vectorRepository;
+        this.knowledgeBaseRepository = knowledgeBaseRepository;
         // 使用TokenTextSplitter
         this.textSplitter = new TokenTextSplitter();
     }
@@ -42,6 +47,11 @@ public class KnowledgeBaseVectorService {
      */
     @Transactional
     public void vectorizeAndStore(Long knowledgeBaseId, String content) {
+        KnowledgeBaseEntity knowledgeBase = knowledgeBaseRepository.findForVectorization(knowledgeBaseId).orElse(null);
+        if (knowledgeBase == null) {
+            log.info("知识库已删除，跳过向量化: kbId={}", knowledgeBaseId);
+            return;
+        }
         log.info("开始向量化知识库: kbId={}, contentLength={}", knowledgeBaseId, content.length());
         try {
             // 1. 先删除该知识库的旧向量数据
@@ -54,11 +64,16 @@ public class KnowledgeBaseVectorService {
 
             log.info("文本分块完成: {} 个chunks", chunks.size());
 
-            // 3. 为每个chunk添加metadata（知识库ID）
-            // 统一使用 String 类型存储，确保查询一致性
-            chunks.forEach(chunk -> chunk.getMetadata().put("kb_id", knowledgeBaseId.toString()));
-            // 4. 分批向量化并存储（阿里云 DashScope API 限制 batch size <= 10）
             int totalChunks = chunks.size();
+            for (int i = 0; i < totalChunks; i++) {
+                var metadata = chunks.get(i).getMetadata();
+                metadata.put("kb_id", knowledgeBaseId.toString());
+                metadata.put("source_name", knowledgeBase.getName());
+                metadata.put("source_filename", knowledgeBase.getOriginalFilename());
+                metadata.put("chunk_index", i);
+                metadata.put("total_chunks", totalChunks);
+            }
+
             int batchCount = (totalChunks + MAX_BATCH_SIZE - 1) / MAX_BATCH_SIZE; // 向上取整
             log.info("开始分批向量化: 总共 {} 个chunks，分 {} 批处理，每批最多 {} 个",
                     totalChunks, batchCount, MAX_BATCH_SIZE);
@@ -69,6 +84,7 @@ public class KnowledgeBaseVectorService {
                 log.debug("处理第 {}/{} 批: chunks {}-{}", i + 1, batchCount, start + 1, end);
                 vectorStore.add(batch);
             }
+            knowledgeBase.setChunkCount(totalChunks);
             log.info("知识库向量化完成: kbId={}, chunks={}, batches={}",
                     knowledgeBaseId, totalChunks, batchCount);
         } catch (Exception e) {
@@ -86,8 +102,8 @@ public class KnowledgeBaseVectorService {
      * @return 相关文档列表
      */
     public List<Document> similaritySearch(String query, List<Long> knowledgeBaseIds, int topK, double minScore) {
-        log.info("向量相似度搜索: query={}, kbIds={}, topK={}, minScore={}",
-                query, knowledgeBaseIds, topK, minScore);
+        log.info("向量相似度搜索: queryLength={}, kbIds={}, topK={}, minScore={}",
+                query.length(), knowledgeBaseIds, topK, minScore);
 
         try {
             SearchRequest.Builder builder = SearchRequest.builder()

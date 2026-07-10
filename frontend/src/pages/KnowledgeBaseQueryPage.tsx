@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState, useTransition} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -55,16 +55,25 @@ export default function KnowledgeBaseQueryPage({ onBack, onUpload }: KnowledgeBa
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [questionError, setQuestionError] = useState('');
 
   // refs
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const rafRef = useRef<number>();
-
-  const [, startTransition] = useTransition();
+  const activeRequest = useRef<AbortController | null>(null);
+  const detailRequest = useRef(0);
 
   useEffect(() => {
     loadKnowledgeBases();
     loadSessions();
+    return () => {
+      detailRequest.current++;
+      const request = activeRequest.current;
+      activeRequest.current = null;
+      request?.abort();
+      if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -94,7 +103,7 @@ export default function KnowledgeBaseQueryPage({ onBack, onUpload }: KnowledgeBa
     setLoadingList(true);
     try {
       const list = await knowledgeBaseApi.search(searchKeyword.trim());
-      setKnowledgeBases(list);
+      setKnowledgeBases(list.filter(kb => kb.vectorStatus === 'COMPLETED'));
     } catch (err) {
       console.error('搜索知识库失败', err);
     } finally {
@@ -156,31 +165,32 @@ export default function KnowledgeBaseQueryPage({ onBack, onUpload }: KnowledgeBa
   };
 
   const handleToggleKb = (kbId: number) => {
-    setSelectedKbIds(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(kbId)) {
-        newSet.delete(kbId);
-      } else {
-        newSet.add(kbId);
-      }
-      if (newSet.size !== prev.size && currentSessionId) {
-        setCurrentSessionId(null);
-        setCurrentSessionTitle('');
-        setMessages([]);
-      }
-      return newSet;
-    });
+    if (activeRequest.current) return;
+    const next = new Set(selectedKbIds);
+    if (next.has(kbId)) next.delete(kbId);
+    else next.add(kbId);
+    handleNewSession();
+    setSelectedKbIds(next);
   };
 
   const handleNewSession = () => {
+    if (activeRequest.current) return;
+    detailRequest.current++;
+    setLoadingDetail(false);
+    setQuestionError('');
     setCurrentSessionId(null);
     setCurrentSessionTitle('');
     setMessages([]);
   };
 
   const handleLoadSession = async (sessionId: number) => {
+    if (activeRequest.current) return;
+    const request = ++detailRequest.current;
+    setLoadingDetail(true);
+    setQuestionError('');
     try {
       const detail = await ragChatApi.getSessionDetail(sessionId);
+      if (request !== detailRequest.current) return;
       setCurrentSessionId(detail.id);
       setCurrentSessionTitle(detail.title);
       setSelectedKbIds(new Set(detail.knowledgeBases.map(kb => kb.id)));
@@ -192,11 +202,14 @@ export default function KnowledgeBaseQueryPage({ onBack, onUpload }: KnowledgeBa
       })));
     } catch (err) {
       console.error('加载会话失败', err);
+      if (request === detailRequest.current) setQuestionError('加载会话失败，请重试');
+    } finally {
+      if (request === detailRequest.current) setLoadingDetail(false);
     }
   };
 
   const handleDeleteSession = async () => {
-    if (!sessionDeleteConfirm) return;
+    if (!sessionDeleteConfirm || activeRequest.current) return;
     try {
       await ragChatApi.deleteSession(sessionDeleteConfirm.id);
       await loadSessions();
@@ -239,100 +252,77 @@ export default function KnowledgeBaseQueryPage({ onBack, onUpload }: KnowledgeBa
     }
   };
 
-  const formatMarkdown = (text: string): string => {
-    if (!text) return '';
-    return text
-      // 处理转义换行符
-      .replace(/\\n/g, '\n')
-      // 确保标题 # 后有空格
-      .replace(/^(#{1,6})([^\s#\n])/gm, '$1 $2')
-      // 确保有序列表数字后有空格（如 1.xxx -> 1. xxx）
-      .replace(/^(\s*)(\d+)\.([^\s\n])/gm, '$1$2. $3')
-      // 确保无序列表 - 或 * 后有空格
-      .replace(/^(\s*[-*])([^\s\n-])/gm, '$1 $2')
-      // 压缩多余空行
-      .replace(/\n{3,}/g, '\n\n');
-  };
-
   const handleSubmitQuestion = async () => {
-    if (!question.trim() || selectedKbIds.size === 0 || loading) return;
+    if (!question.trim() || selectedKbIds.size === 0 || activeRequest.current || loadingDetail) return;
 
     const userQuestion = question.trim();
+    const request = new AbortController();
+    activeRequest.current = request;
     setQuestion('');
+    setQuestionError('');
     setLoading(true);
 
-    let sessionId = currentSessionId;
-    if (!sessionId) {
-      try {
-        const session = await ragChatApi.createSession(Array.from(selectedKbIds));
-        sessionId = session.id;
-        setCurrentSessionId(sessionId);
-        setCurrentSessionTitle(session.title);
-      } catch (err) {
-        console.error('创建会话失败', err);
-        setLoading(false);
-        return;
-      }
-    }
-
-    const userMessage: Message = {
-      type: 'user',
-      content: userQuestion,
-      timestamp: new Date(),
-    };
-    setMessages(prev => [...prev, userMessage]);
-
-    const assistantMessage: Message = {
-      type: 'assistant',
-      content: '',
-      timestamp: new Date(),
-    };
-    setMessages(prev => [...prev, assistantMessage]);
-
+    let started = false;
     let fullContent = '';
     const updateAssistantMessage = (content: string) => {
       setMessages(prev => {
-        const newMessages = [...prev];
-        const lastIndex = newMessages.length - 1;
-        if (lastIndex >= 0 && newMessages[lastIndex].type === 'assistant') {
-          newMessages[lastIndex] = {
-            ...newMessages[lastIndex],
-            content: content,
-          };
-        }
-        return newMessages;
+        const last = prev[prev.length - 1];
+        if (last?.type !== 'assistant') return prev;
+        return [...prev.slice(0, -1), { ...last, content }];
       });
     };
 
     try {
+      let sessionId = currentSessionId;
+      if (sessionId === null) {
+        const session = await ragChatApi.createSession(Array.from(selectedKbIds));
+        request.signal.throwIfAborted();
+        sessionId = session.id;
+        setCurrentSessionId(sessionId);
+        setCurrentSessionTitle(session.title);
+      }
+
+      const timestamp = new Date();
+      setMessages(prev => [...prev,
+        { type: 'user', content: userQuestion, timestamp },
+        { type: 'assistant', content: '', timestamp },
+      ]);
+      started = true;
+
       await ragChatApi.sendMessageStream(
         sessionId,
         userQuestion,
-        (chunk: string) => {
+        chunk => {
           fullContent += chunk;
-          if (rafRef.current) {
-            cancelAnimationFrame(rafRef.current);
-          }
+          if (rafRef.current !== undefined) return;
           rafRef.current = requestAnimationFrame(() => {
-            startTransition(() => {
-              updateAssistantMessage(fullContent);
-            });
+            rafRef.current = undefined;
+            updateAssistantMessage(fullContent);
           });
         },
-        () => {
-          setLoading(false);
-          loadSessions();
-        },
-        (error: Error) => {
-          console.error('流式查询失败:', error);
-          updateAssistantMessage(fullContent || error.message || '回答失败，请重试');
-          setLoading(false);
-        }
+        request.signal,
       );
-    } catch (err) {
-      console.error('发起流式查询失败:', err);
-      updateAssistantMessage(err instanceof Error ? err.message : '回答失败，请重试');
-      setLoading(false);
+    } catch (error) {
+      if (activeRequest.current === request) {
+        const message = request.signal.aborted ? '【已中断】回答生成已取消'
+          : error instanceof Error ? error.message : '回答失败，请重试';
+        if (started) {
+          fullContent ||= message;
+          if (!request.signal.aborted) setQuestionError(message);
+        } else {
+          setQuestion(userQuestion);
+          if (!request.signal.aborted) setQuestionError(message);
+        }
+      }
+    } finally {
+      if (activeRequest.current === request) {
+        if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
+        rafRef.current = undefined;
+        if (started) updateAssistantMessage(fullContent);
+        activeRequest.current = null;
+        setLoading(false);
+        void loadSessions();
+      }
     }
   };
 
@@ -567,7 +557,7 @@ export default function KnowledgeBaseQueryPage({ onBack, onUpload }: KnowledgeBa
                                       pre: ({ children }) => <>{children}</>,
                                     }}
                                   >
-                                    {formatMarkdown(msg.content)}
+                                    {msg.content}
                                   </ReactMarkdown>
                                   {loading && index === messages.length - 1 && (
                                     <span className="inline-block w-0.5 h-5 bg-primary-500 ml-1 animate-pulse" />
@@ -592,18 +582,27 @@ export default function KnowledgeBaseQueryPage({ onBack, onUpload }: KnowledgeBa
                       onKeyPress={(e) => e.key === 'Enter' && !e.shiftKey && handleSubmitQuestion()}
                       placeholder="输入您的问题..."
                       className="flex-1 px-4 py-2.5 border border-slate-200 dark:border-slate-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-400"
-                      disabled={loading}
+                      disabled={loading || loadingDetail}
                     />
-                    <motion.button
+                    {loading ? (
+                      <button
+                        type="button"
+                        onClick={() => activeRequest.current?.abort()}
+                        className="shrink-0 px-4 py-2.5 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-100"
+                      >
+                        停止
+                      </button>
+                    ) : <motion.button
                       onClick={handleSubmitQuestion}
-                      disabled={!question.trim() || selectedKbIds.size === 0 || loading}
+                      disabled={!question.trim() || selectedKbIds.size === 0 || loadingDetail}
                       className="px-5 py-2.5 bg-primary-500 text-white rounded-xl font-medium hover:bg-primary-600 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-sm"
                       whileHover={{ scale: loading ? 1 : 1.02 }}
                       whileTap={{ scale: loading ? 1 : 0.98 }}
                     >
                       发送
-                    </motion.button>
+                    </motion.button>}
                   </div>
+                  {questionError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{questionError}</p>}
                 </div>
               </>
             ) : (
