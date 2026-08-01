@@ -3,6 +3,8 @@ package interview.modules.interview.service;
 import interview.common.ai.StructuredOutputInvoker;
 import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
+import interview.common.security.CurrentUserProvider;
+import interview.modules.llmprovider.service.UserLlmChatClientRegistry;
 import interview.modules.interview.model.InterviewQuestionDTO;
 import interview.modules.interview.skill.InterviewSkillService.CategoryDTO;
 import org.slf4j.Logger;
@@ -30,7 +32,8 @@ import java.util.stream.Collectors;
 public class InterviewQuestionService {
     private static final Logger log = LoggerFactory.getLogger(InterviewQuestionService.class);
 
-    private final ChatClient chatClient;
+    private final UserLlmChatClientRegistry llmChatClientRegistry;
+    private final CurrentUserProvider currentUserProvider;
     private final PromptTemplate skillSystemPromptTemplate;
     private final PromptTemplate skillUserPromptTemplate;
     private final PromptTemplate resumeSystemPromptTemplate;
@@ -87,14 +90,16 @@ public class InterviewQuestionService {
     ) {}
 
     public InterviewQuestionService(
-            ChatClient.Builder chatClientBuilder,
+            UserLlmChatClientRegistry llmChatClientRegistry,
+            CurrentUserProvider currentUserProvider,
             StructuredOutputInvoker structuredOutputInvoker,
             @Value("classpath:prompts/interview-question-skill-system.st") Resource skillSystemPromptResource,
             @Value("classpath:prompts/interview-question-skill-user.st") Resource skillUserPromptResource,
             @Value("classpath:prompts/interview-question-resume-system.st") Resource resumeSystemPromptResource,
             @Value("classpath:prompts/interview-question-resume-user.st") Resource resumeUserPromptResource,
             @Value("${app.interview.follow-up-count:1}") int followUpCount) throws IOException {
-        this.chatClient = chatClientBuilder.build();
+        this.llmChatClientRegistry = llmChatClientRegistry;
+        this.currentUserProvider = currentUserProvider;
         this.structuredOutputInvoker = structuredOutputInvoker;
         this.skillSystemPromptTemplate = new PromptTemplate(skillSystemPromptResource.getContentAsString(StandardCharsets.UTF_8));
         this.skillUserPromptTemplate = new PromptTemplate(skillUserPromptResource.getContentAsString(StandardCharsets.UTF_8));
@@ -125,6 +130,7 @@ public class InterviewQuestionService {
 
         // 计算各类型问题数量
         QuestionDistribution distribution = calculateDistribution(questionCount);
+        ChatClient chatClient = llmChatClientRegistry.getDefaultChatClient(currentUserProvider.getRequiredUserId());
 
         try {
             PromptTemplate selectedSystemTemplate = !categories.isEmpty()

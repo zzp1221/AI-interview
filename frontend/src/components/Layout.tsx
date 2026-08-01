@@ -1,6 +1,6 @@
 import {Link, Outlet, useLocation, useNavigate} from 'react-router-dom';
 import {motion} from 'framer-motion';
-import {Blocks, CalendarClock, ChevronRight, Database, FileStack, LogOut, MessageSquare, Mic, Moon, Sparkles, Sun, Upload, Users,} from 'lucide-react';
+import {CalendarClock, ChevronRight, Database, FileStack, LogOut, MessageSquare, Mic, Moon, Settings2, Sparkles, Sun, Upload, Users,} from 'lucide-react';
 import {useState} from 'react';
 import {authApi} from '../api/auth';
 import {useTheme} from '../hooks/useTheme';
@@ -44,7 +44,6 @@ export default function Layout() {
       items: [
         { id: 'upload', path: '/upload', label: '上传简历', icon: Upload, description: 'AI 分析简历' },
         { id: 'resumes', path: '/history', label: '简历库', icon: FileStack, description: '管理所有简历' },
-        { id: 'hub', path: '/interview-hub', label: '面试中心', icon: Blocks, description: '统一启动文字/语音面试' },
         { id: 'interviews', path: '/interviews', label: '面试记录', icon: Users, description: '查看面试历史' },
         { id: 'schedule', path: '/interview-schedule', label: '面试日程', icon: CalendarClock, description: '管理面试安排' },
         { id: 'voice', path: '/voice-interview', label: '语音面试', icon: Mic, description: '实时语音模拟面试' },
@@ -56,6 +55,13 @@ export default function Layout() {
       items: [
         { id: 'kb-manage', path: '/knowledgebase', label: '知识库管理', icon: Database, description: '管理知识文档' },
         { id: 'chat', path: '/knowledgebase/chat', label: '问答助手', icon: MessageSquare, description: '基于知识库问答' },
+      ],
+    },
+    {
+      id: 'configuration',
+      title: '配置',
+      items: [
+        { id: 'llm-provider', path: '/settings/llm-provider', label: 'AI 模型设置', icon: Settings2, description: '配置个人模型服务' },
       ],
     },
   ];

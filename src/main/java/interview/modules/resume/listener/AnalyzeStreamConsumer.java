@@ -132,7 +132,7 @@ public class AnalyzeStreamConsumer extends AbstractStreamConsumer<AnalyzeStreamC
             }
             resumeRepository.cacheAnalysisText(resumeId, payload.attemptId, content);
         }
-        ResumeAnalysisResponse analysis = gradingService.analyzeResume(content);
+        ResumeAnalysisResponse analysis = gradingService.analyzeResume(content, resume.getUserId());
         persistenceService.completeAnalysis(resumeId, payload.attemptId, analysis);
     }
 

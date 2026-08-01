@@ -18,6 +18,7 @@ const VoiceInterviewEvaluationPage = lazy(() => import('./pages/VoiceInterviewEv
 const KnowledgeBaseQueryPage = lazy(() => import('./pages/KnowledgeBaseQueryPage'));
 const KnowledgeBaseUploadPage = lazy(() => import('./pages/KnowledgeBaseUploadPage'));
 const KnowledgeBaseManagePage = lazy(() => import('./pages/KnowledgeBaseManagePage'));
+const LlmProviderSettingsPage = lazy(() => import('./pages/LlmProviderSettingsPage'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
 
 // Loading component
@@ -199,6 +200,7 @@ function App() {
             <Route path="knowledgebase" element={<KnowledgeBaseManagePageWrapper />} />
             <Route path="knowledgebase/upload" element={<KnowledgeBaseUploadPageWrapper />} />
             <Route path="knowledgebase/chat" element={<KnowledgeBaseQueryPageWrapper />} />
+            <Route path="settings/llm-provider" element={<LlmProviderSettingsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/upload" replace />} />
         </Routes>

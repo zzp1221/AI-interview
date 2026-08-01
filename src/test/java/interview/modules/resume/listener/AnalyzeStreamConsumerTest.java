@@ -35,12 +35,13 @@ class AnalyzeStreamConsumerTest {
     @Test
     void idOnlyPayloadLoadsCurrentResumeText() {
         ResumeEntity resume = new ResumeEntity();
+        resume.setUserId(84L);
         resume.setResumeText("数据库中的简历正文");
         when(repository.findById(42L)).thenReturn(Optional.of(resume));
         when(repository.claimAnalysis(eq(42L), eq(AsyncTaskStatus.PENDING), eq(AsyncTaskStatus.PROCESSING),
                 anyString(), any())).thenReturn(1);
         ResumeAnalysisResponse report = mock(ResumeAnalysisResponse.class);
-        when(grading.analyzeResume(resume.getResumeText())).thenReturn(report);
+        when(grading.analyzeResume(resume.getResumeText(), 84L)).thenReturn(report);
         var payload = consumer.parsePayload(messageId, Map.of(AsyncTaskStreamConstants.FIELD_RESUME_ID, "42"));
 
         consumer.markProcessing(payload);

@@ -1,8 +1,9 @@
 package interview.modules.interview.skill;
 
 import interview.common.ai.StructuredOutputInvoker;
+import interview.common.security.CurrentUserProvider;
+import interview.modules.llmprovider.service.UserLlmChatClientRegistry;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -13,8 +14,8 @@ class InterviewSkillServiceTest {
 
     @Test
     void loadsPresetMetadataAndResolvesSharedReferences() throws Exception {
-        InterviewSkillService skills = new InterviewSkillService(mock(ChatClient.Builder.class),
-            mock(StructuredOutputInvoker.class), JsonMapper.builder().build(),
+        InterviewSkillService skills = new InterviewSkillService(mock(UserLlmChatClientRegistry.class),
+            mock(StructuredOutputInvoker.class), mock(CurrentUserProvider.class), JsonMapper.builder().build(),
             new ClassPathResource("prompts/jd-parse-system.st"));
 
         assertThat(skills.getAllSkills()).extracting(InterviewSkillService.SkillDTO::id)
