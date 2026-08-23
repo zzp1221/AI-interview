@@ -6,6 +6,8 @@ import interview.infrastructure.file.FileStorageService;
 import interview.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.modules.knowledgebase.model.RagChatSessionEntity;
 import interview.modules.knowledgebase.repository.KnowledgeBaseRepository;
+import interview.modules.knowledgebase.repository.KnowledgeBaseQuestionRepository;
+import interview.modules.knowledgebase.repository.QuestionGenerationJobRepository;
 import interview.modules.knowledgebase.repository.RagChatSessionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +29,8 @@ public class KnowledgeBaseDeleteService {
     private final RagChatSessionRepository sessionRepository;
     private final KnowledgeBaseVectorService vectorService;
     private final FileStorageService storageService;
+    private final KnowledgeBaseQuestionRepository questionRepository;
+    private final QuestionGenerationJobRepository questionGenerationJobRepository;
 
     /**
      * 删除知识库
@@ -48,6 +52,9 @@ public class KnowledgeBaseDeleteService {
         if (!sessions.isEmpty()) {
             log.info("已从 {} 个会话中移除知识库关联: kbId={}", sessions.size(), id);
         }
+
+        questionRepository.deleteAllByKnowledgeBaseId(id);
+        questionGenerationJobRepository.deleteAllByKnowledgeBaseId(id);
 
         // 3. 删除向量数据
         try {

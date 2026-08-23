@@ -18,6 +18,7 @@ const VoiceInterviewEvaluationPage = lazy(() => import('./pages/VoiceInterviewEv
 const KnowledgeBaseQueryPage = lazy(() => import('./pages/KnowledgeBaseQueryPage'));
 const KnowledgeBaseUploadPage = lazy(() => import('./pages/KnowledgeBaseUploadPage'));
 const KnowledgeBaseManagePage = lazy(() => import('./pages/KnowledgeBaseManagePage'));
+const KnowledgeBaseQuestionBankPage = lazy(() => import('./pages/KnowledgeBaseQuestionBankPage'));
 const LlmProviderSettingsPage = lazy(() => import('./pages/LlmProviderSettingsPage'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
 
@@ -200,6 +201,7 @@ function App() {
             <Route path="knowledgebase" element={<KnowledgeBaseManagePageWrapper />} />
             <Route path="knowledgebase/upload" element={<KnowledgeBaseUploadPageWrapper />} />
             <Route path="knowledgebase/chat" element={<KnowledgeBaseQueryPageWrapper />} />
+            <Route path="knowledgebase/:knowledgeBaseId/questions" element={<KnowledgeBaseQuestionBankPageWrapper />} />
             <Route path="settings/llm-provider" element={<LlmProviderSettingsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/upload" replace />} />
@@ -251,7 +253,26 @@ function KnowledgeBaseManagePageWrapper() {
     navigate('/knowledgebase/chat');
   };
 
-  return <KnowledgeBaseManagePage onUpload={handleUpload} onChat={handleChat} />;
+  const handleQuestionBank = (knowledgeBase: { id: number; name: string }) => {
+    navigate(`/knowledgebase/${knowledgeBase.id}/questions`, { state: { knowledgeBaseName: knowledgeBase.name } });
+  };
+
+  return <KnowledgeBaseManagePage onUpload={handleUpload} onChat={handleChat} onQuestionBank={handleQuestionBank} />;
+}
+
+function KnowledgeBaseQuestionBankPageWrapper() {
+  const { knowledgeBaseId } = useParams<{ knowledgeBaseId: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const id = Number(knowledgeBaseId);
+  const name = (location.state as { knowledgeBaseName?: string } | null)?.knowledgeBaseName
+    || `知识库 ${knowledgeBaseId ?? ''}`;
+
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return <Navigate to="/knowledgebase" replace />;
+  }
+
+  return <KnowledgeBaseQuestionBankPage knowledgeBaseId={id} knowledgeBaseName={name} onBack={() => navigate('/knowledgebase')} />;
 }
 
 // 知识库问答页面包装器
