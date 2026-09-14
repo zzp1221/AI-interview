@@ -39,8 +39,8 @@ public interface KnowledgeBaseQuestionRepository extends JpaRepository<Knowledge
                                      @Param("userId") Long userId,
                                      @Param("status") KnowledgeBaseQuestionStatus status);
 
-    List<KnowledgeBaseQuestionEntity> findByIdInAndKnowledgeBase_UserIdAndStatus(
-            List<Long> ids, Long userId, KnowledgeBaseQuestionStatus status);
+    List<KnowledgeBaseQuestionEntity> findByIdInAndKnowledgeBase_IdAndKnowledgeBase_UserIdAndStatus(
+            List<Long> ids, Long knowledgeBaseId, Long userId, KnowledgeBaseQuestionStatus status);
 
     @Modifying
     @Query("DELETE FROM KnowledgeBaseQuestionEntity q WHERE q.knowledgeBase.id = :knowledgeBaseId")

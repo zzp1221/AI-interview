@@ -153,10 +153,22 @@ public class AnswerEvaluationService {
                 ? "，追问题，主问题 questionIndex=" + q.parentQuestionIndex() : "";
             sb.append(String.format("questionIndex=%d [%s%s]: %s\n",
                     q.questionIndex(), q.category(), relation, q.question()));
-            sb.append(String.format("回答: %s\n\n",
+            sb.append(String.format("回答: %s\n",
                     q.userAnswer() != null ? q.userAnswer() : "(未回答)"));
+            if (q.referenceAnswer() != null && !q.referenceAnswer().isBlank()) {
+                sb.append("题库参考答案: ").append(limitedReference(q.referenceAnswer())).append('\n');
+            }
+            if (!q.keyPoints().isEmpty()) {
+                sb.append("题库参考要点: ").append(limitedReference(String.join("、", q.keyPoints()))).append('\n');
+            }
+            sb.append('\n');
         }
         return sb.toString();
+    }
+
+    private String limitedReference(String source) {
+        String normalized = source.replace('<', '＜').replace('>', '＞');
+        return normalized.substring(0, Math.min(normalized.length(), 1_000));
     }
 
     private List<BatchEvaluationResult> evaluateInBatches(
@@ -417,12 +429,12 @@ public class AnswerEvaluationService {
             String feedback = eval != null && eval.feedback() != null
                     ? eval.feedback()
                     : "该题未成功生成评估反馈。";
-            String referenceAnswer = eval != null && eval.referenceAnswer() != null
-                    ? eval.referenceAnswer()
-                    : "";
-            List<String> keyPoints = eval != null && eval.keyPoints() != null
-                    ? eval.keyPoints()
-                    : List.of();
+            String referenceAnswer = q.referenceAnswer() != null && !q.referenceAnswer().isBlank()
+                    ? q.referenceAnswer()
+                    : eval != null && eval.referenceAnswer() != null ? eval.referenceAnswer() : "";
+            List<String> keyPoints = !q.keyPoints().isEmpty()
+                    ? q.keyPoints()
+                    : eval != null && eval.keyPoints() != null ? eval.keyPoints() : List.of();
 
             // 如果用户未回答该题，分数强制为 0
             boolean hasAnswer = q.userAnswer() != null && !q.userAnswer().isBlank();

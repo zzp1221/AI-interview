@@ -46,17 +46,16 @@ public class InterviewHistoryService {
         InterviewSessionEntity session = sessionOpt.get();
 
         // 解析JSON字段
-        List<Object> questions = parseJson(session.getQuestionsJson(), new TypeReference<>() {});
         List<String> strengths = parseJson(session.getStrengthsJson(), new TypeReference<>() {});
         List<String> improvements = parseJson(session.getImprovementsJson(), new TypeReference<>() {});
         List<Object> referenceAnswers = parseJson(session.getReferenceAnswersJson(), new TypeReference<>() {});
 
         // 解析所有题目（用于构建完整的答案列表）
-        List<InterviewQuestionDTO> allQuestions = parseJson(
-            session.getQuestionsJson(),
-                new TypeReference<>() {
-                }
-        );
+        List<InterviewQuestionDTO> allQuestions = parseJson(session.getQuestionsJson(), new TypeReference<>() {});
+        List<Object> questions = allQuestions == null ? null : allQuestions.stream()
+            .map(InterviewQuestionDTO::withoutReference)
+            .map(question -> (Object) question)
+            .toList();
 
         // 构建答案详情列表（包含所有题目，未回答的也要显示）
         List<InterviewDetailDTO.AnswerDetailDTO> answerList = buildAnswerDetailList(
