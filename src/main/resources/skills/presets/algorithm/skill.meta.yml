@@ -1,0 +1,23 @@
+id: algorithm
+name: 算法与数据结构
+categories:
+  - key: ALGORITHMS
+    label: 数组、哈希与双指针
+    priority: CORE
+    ref: shared/algorithms.md
+    shared: true
+  - key: GRAPHS
+    label: 树与图
+    priority: CORE
+    ref: shared/algorithms.md
+    shared: true
+  - key: OPTIMIZATION
+    label: 动态规划与贪心
+    priority: NORMAL
+    ref: shared/algorithms.md
+    shared: true
+  - key: IMPLEMENTATION
+    label: 编码与测试
+    priority: NORMAL
+    ref: shared/test-engineering.md
+    shared: true

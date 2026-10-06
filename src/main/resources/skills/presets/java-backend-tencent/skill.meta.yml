@@ -1,0 +1,23 @@
+id: java-backend-tencent
+name: 腾讯后端
+categories:
+  - key: NETWORK
+    label: 网络协议与操作系统
+    priority: CORE
+    ref: shared/network-os.md
+    shared: true
+  - key: JAVA_BASIC
+    label: Java 与线程模型
+    priority: CORE
+    ref: shared/java.md
+    shared: true
+  - key: MYSQL
+    label: 数据库与一致性
+    priority: NORMAL
+    ref: shared/mysql.md
+    shared: true
+  - key: DISTRIBUTED
+    label: 分布式系统取舍
+    priority: NORMAL
+    ref: shared/distributed.md
+    shared: true

@@ -1,0 +1,23 @@
+id: bytedance-backend
+name: 字节后端
+categories:
+  - key: ALGORITHMS
+    label: 数据结构与算法
+    priority: CORE
+    ref: shared/algorithms.md
+    shared: true
+  - key: JAVA_BASIC
+    label: 并发与内存
+    priority: CORE
+    ref: shared/java.md
+    shared: true
+  - key: SYSTEM_DESIGN
+    label: 高吞吐系统
+    priority: NORMAL
+    ref: shared/system-design-scenarios.md
+    shared: true
+  - key: NETWORK
+    label: 网络与操作系统
+    priority: NORMAL
+    ref: shared/network-os.md
+    shared: true

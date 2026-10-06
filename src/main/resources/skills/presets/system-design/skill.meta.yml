@@ -1,0 +1,23 @@
+id: system-design
+name: 系统设计
+categories:
+  - key: CAPACITY
+    label: 容量与性能估算
+    priority: CORE
+    ref: shared/system-design-scenarios.md
+    shared: true
+  - key: DISTRIBUTED
+    label: 可靠性和一致性
+    priority: CORE
+    ref: shared/distributed.md
+    shared: true
+  - key: DATABASE
+    label: 数据模型与索引
+    priority: NORMAL
+    ref: shared/database.md
+    shared: true
+  - key: NETWORK
+    label: 网络与分层设计
+    priority: NORMAL
+    ref: shared/network-os.md
+    shared: true

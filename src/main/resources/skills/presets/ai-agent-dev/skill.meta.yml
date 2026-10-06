@@ -1,0 +1,23 @@
+id: ai-agent-dev
+name: AI Agent 开发
+categories:
+  - key: AGENT_LOOP
+    label: 工具调用与状态控制
+    priority: CORE
+    ref: shared/agent-engineering.md
+    shared: true
+  - key: RAG_EVAL
+    label: 检索、引用与拒答
+    priority: CORE
+    ref: shared/agent-engineering.md
+    shared: true
+  - key: AGENT_SAFETY
+    label: 工具授权和隔离
+    priority: NORMAL
+    ref: shared/agent-engineering.md
+    shared: true
+  - key: SYSTEM_DESIGN
+    label: 上线与运行诊断
+    priority: NORMAL
+    ref: shared/system-design-scenarios.md
+    shared: true

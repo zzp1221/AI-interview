@@ -1,0 +1,23 @@
+id: test-development
+name: 测试开发
+categories:
+  - key: TEST_STRATEGY
+    label: 测试设计与覆盖
+    priority: CORE
+    ref: shared/test-engineering.md
+    shared: true
+  - key: AUTOMATION
+    label: 测试自动化与流水线
+    priority: CORE
+    ref: shared/test-engineering.md
+    shared: true
+  - key: DATABASE
+    label: 数据隔离与一致性验证
+    priority: NORMAL
+    ref: shared/database.md
+    shared: true
+  - key: NETWORK
+    label: 接口联调与性能诊断
+    priority: NORMAL
+    ref: shared/network-os.md
+    shared: true
