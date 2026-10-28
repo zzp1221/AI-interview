@@ -8,6 +8,8 @@ import java.util.List;
 public interface VoiceInterviewMessageRepository extends JpaRepository<VoiceInterviewMessageEntity, Long> {
     List<VoiceInterviewMessageEntity> findBySessionIdOrderBySequenceNumAsc(Long sessionId);
 
+    List<VoiceInterviewMessageEntity> findTop12BySessionIdOrderBySequenceNumDesc(Long sessionId);
+
     long countBySessionId(Long sessionId);
 
     void deleteBySessionId(Long sessionId);

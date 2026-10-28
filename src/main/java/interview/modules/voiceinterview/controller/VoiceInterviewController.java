@@ -8,6 +8,7 @@ import interview.modules.voiceinterview.dto.SessionResponseDTO;
 import interview.modules.voiceinterview.dto.VoiceEvaluationStatusDTO;
 import interview.modules.voiceinterview.dto.VoiceInterviewMessageDTO;
 import interview.modules.voiceinterview.service.VoiceInterviewService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,7 +24,7 @@ public class VoiceInterviewController {
     private final CurrentUserProvider currentUserProvider;
 
     @PostMapping("/sessions")
-    public Result<SessionResponseDTO> createSession(@RequestBody CreateSessionRequest request) {
+    public Result<SessionResponseDTO> createSession(@Valid @RequestBody CreateSessionRequest request) {
         Long userId = currentUserProvider.getRequiredUserId();
         return Result.success(voiceInterviewService.createSession(userId, request));
     }

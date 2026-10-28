@@ -32,6 +32,7 @@ public class VoiceInterviewSessionEntity {
     private String difficulty;
     private Long resumeId;
     private String llmProvider;
+    private String llmModel;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -134,6 +135,14 @@ public class VoiceInterviewSessionEntity {
 
     public void setLlmProvider(String llmProvider) {
         this.llmProvider = llmProvider;
+    }
+
+    public String getLlmModel() {
+        return llmModel;
+    }
+
+    public void setLlmModel(String llmModel) {
+        this.llmModel = llmModel;
     }
 
     public InterviewPhase getCurrentPhase() {
