@@ -5,6 +5,7 @@ import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
 import interview.modules.knowledgebase.model.QueryRequest;
 import interview.modules.knowledgebase.model.QueryResponse;
+import interview.modules.llmprovider.service.UserLlmChatClientRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.PromptTemplate;
@@ -40,7 +41,7 @@ public class KnowledgeBaseQueryService {
             Document::getScore, Comparator.nullsLast(Comparator.reverseOrder()));
     private static final int STREAM_PROBE_CHARS = 120;
 
-    private final ChatClient chatClient;
+    private final UserLlmChatClientRegistry chatClientRegistry;
     private final KnowledgeBaseVectorService vectorService;
     private final KnowledgeBaseListService listService;
     private final KnowledgeBaseCountService countService;
@@ -57,13 +58,13 @@ public class KnowledgeBaseQueryService {
     private final double minScoreDefault;
 
     public KnowledgeBaseQueryService(
-            ChatClient.Builder chatClientBuilder,
+            UserLlmChatClientRegistry chatClientRegistry,
             KnowledgeBaseVectorService vectorService,
             KnowledgeBaseListService listService,
             KnowledgeBaseCountService countService,
             KnowledgeBaseQueryProperties queryProperties,
             ResourceLoader resourceLoader) throws IOException {
-        this.chatClient = chatClientBuilder.build();
+        this.chatClientRegistry = chatClientRegistry;
         this.vectorService = vectorService;
         this.listService = listService;
         this.countService = countService;
@@ -125,7 +126,7 @@ public class KnowledgeBaseQueryService {
         countService.updateQuestionCounts(knowledgeBaseIds, userId);
 
         // 2. Query rewrite + 动态参数检索（RAG）
-        QueryContext queryContext = buildQueryContext(question, "");
+        QueryContext queryContext = buildQueryContext(question, "", userId);
         List<Document> relevantDocs = retrieveRelevantDocs(queryContext, knowledgeBaseIds);
 
         if (relevantDocs.isEmpty()) {
@@ -137,6 +138,7 @@ public class KnowledgeBaseQueryService {
 
         try {
             // 5. 调用AI生成回答
+            ChatClient chatClient = chatClientRegistry.getDefaultChatClient(userId);
             String answer = chatClient.prompt()
                     .system(systemPrompt)
                     .user(userPrompt)
@@ -217,7 +219,7 @@ public class KnowledgeBaseQueryService {
             countService.updateQuestionCounts(knowledgeBaseIds, userId);
 
             // 2. Query rewrite + 动态参数检索
-            QueryContext queryContext = buildQueryContext(question, history);
+            QueryContext queryContext = buildQueryContext(question, history, userId);
             List<Document> relevantDocs = retrieveRelevantDocs(queryContext, knowledgeBaseIds);
 
             if (relevantDocs.isEmpty()) {
@@ -229,6 +231,7 @@ public class KnowledgeBaseQueryService {
                     RagSources.context(relevantDocs), queryContext.originalQuestion(), history);
 
             // 5. 流式调用 + 探测窗口归一化：既保留流式速度，又避免无信息长文
+            ChatClient chatClient = chatClientRegistry.getDefaultChatClient(userId);
             Flux<String> responseFlux = chatClient.prompt()
                     .system(systemPrompt)
                     .user(userPrompt)
@@ -251,9 +254,9 @@ public class KnowledgeBaseQueryService {
         }
     }
 
-    private QueryContext buildQueryContext(String originalQuestion, String history) {
+    private QueryContext buildQueryContext(String originalQuestion, String history, Long userId) {
         String normalizedQuestion = normalizeQuestion(originalQuestion);
-        String rewrittenQuestion = rewriteQuestion(normalizedQuestion, history);
+        String rewrittenQuestion = rewriteQuestion(normalizedQuestion, history, userId);
 
         Set<String> candidates = new LinkedHashSet<>();
         candidates.add(rewrittenQuestion);
@@ -298,13 +301,14 @@ public class KnowledgeBaseQueryService {
         return new SearchParams(topkLong, minScoreDefault);
     }
 
-    private String rewriteQuestion(String question, String history) {
+    private String rewriteQuestion(String question, String history, Long userId) {
         if (!rewriteEnabled || question.isBlank()) {
             return question;
         }
         try {
             Map<String, Object> variables = Map.of("question", question, "history", history);
             String rewritePrompt = rewritePromptTemplate.render(variables);
+            ChatClient chatClient = chatClientRegistry.getDefaultChatClient(userId);
             String rewritten = chatClient.prompt()
                     .user(rewritePrompt)
                     .call()
