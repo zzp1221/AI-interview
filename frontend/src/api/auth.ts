@@ -26,6 +26,12 @@ export interface AuthPayload {
 }
 
 export const authApi = {
+  session(): Promise<boolean> {
+    return request.get<boolean>('/ai/interview/session');
+  },
+  logout(): Promise<void> {
+    return request.post<void>('/ai/interview/logout');
+  },
   login(payload: AuthPayload): Promise<AuthResponse> {
     return request.post<AuthResponse>('/ai/interview/login', payload);
   },

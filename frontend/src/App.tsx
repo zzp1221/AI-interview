@@ -2,6 +2,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, usePa
 import Layout from './components/Layout';
 import { useEffect, useState, Suspense, lazy } from 'react';
 import { historyApi } from './api/history';
+import { authApi } from './api/auth';
+import { RequestError } from './api/request';
 import type { UploadKnowledgeBaseResponse } from './api/knowledgebase';
 
 // Lazy load components
@@ -17,49 +19,6 @@ const KnowledgeBaseQueryPage = lazy(() => import('./pages/KnowledgeBaseQueryPage
 const KnowledgeBaseUploadPage = lazy(() => import('./pages/KnowledgeBaseUploadPage'));
 const KnowledgeBaseManagePage = lazy(() => import('./pages/KnowledgeBaseManagePage'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
-
-const AUTH_USER_STORAGE_KEY = 'auth_user';
-const USER_ID_STORAGE_KEY = 'userId';
-const AUTH_SESSION_STORAGE_KEY = 'auth_session';
-
-function clearAuthState() {
-  localStorage.removeItem(AUTH_USER_STORAGE_KEY);
-  localStorage.removeItem(USER_ID_STORAGE_KEY);
-  sessionStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
-}
-
-function hasValidAuthState(): boolean {
-  const sessionFlag = sessionStorage.getItem(AUTH_SESSION_STORAGE_KEY);
-  if (sessionFlag !== '1') {
-    return false;
-  }
-
-  const rawAuthUser = localStorage.getItem(AUTH_USER_STORAGE_KEY);
-  if (!rawAuthUser) {
-    return false;
-  }
-
-  const storedUserId = localStorage.getItem(USER_ID_STORAGE_KEY)?.trim();
-  if (storedUserId) {
-    return true;
-  }
-
-  try {
-    const parsed = JSON.parse(rawAuthUser) as { id?: number | string };
-    const userId = parsed?.id;
-    if (userId === undefined || userId === null) {
-      return false;
-    }
-    const normalized = String(userId).trim();
-    if (!normalized) {
-      return false;
-    }
-    localStorage.setItem(USER_ID_STORAGE_KEY, normalized);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 // Loading component
 const Loading = () => (
@@ -184,10 +143,28 @@ function InterviewWrapper() {
 
 function ProtectedLayoutRoute() {
   const location = useLocation();
-  const isAuthed = hasValidAuthState();
-  if (!isAuthed) {
-    clearAuthState();
+  const [session, setSession] = useState<'checking' | 'active' | 'expired' | 'unavailable'>('checking');
+
+  useEffect(() => {
+    let mounted = true;
+    authApi.session()
+      .then(() => { if (mounted) setSession('active'); })
+      .catch((error: unknown) => {
+        if (mounted) {
+          setSession(error instanceof RequestError && error.code === 401 ? 'expired' : 'unavailable');
+        }
+      });
+    return () => { mounted = false; };
+  }, []);
+
+  if (session === 'checking') {
+    return <Loading />;
+  }
+  if (session === 'expired') {
     return <Navigate to="/auth" replace state={{ from: location }} />;
+  }
+  if (session === 'unavailable') {
+    return <p className="p-6">无法连接登录服务，请刷新后重试。</p>;
   }
   return <Layout />;
 }
@@ -195,15 +172,9 @@ function ProtectedLayoutRoute() {
 function AuthPageWrapper() {
   const navigate = useNavigate();
   const location = useLocation();
-  const isAuthed = hasValidAuthState();
-
-  if (isAuthed) {
-    return <Navigate to="/upload" replace />;
-  }
-
   const handleAuthSuccess = () => {
-    const fromPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
-    navigate(fromPath || '/upload', { replace: true });
+    const from = (location.state as { from?: { pathname: string; search: string; hash: string } } | null)?.from;
+    navigate(from || '/upload', { replace: true });
   };
 
   return <AuthPage onAuthSuccess={handleAuthSuccess} />;

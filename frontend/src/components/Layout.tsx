@@ -1,6 +1,8 @@
-import {Link, Outlet, useLocation} from 'react-router-dom';
+import {Link, Outlet, useLocation, useNavigate} from 'react-router-dom';
 import {motion} from 'framer-motion';
-import {CalendarClock, ChevronRight, Database, FileStack, MessageSquare, Mic, Moon, Sparkles, Sun, Upload, Users,} from 'lucide-react';
+import {Blocks, CalendarClock, ChevronRight, Database, FileStack, LogOut, MessageSquare, Mic, Moon, Sparkles, Sun, Upload, Users,} from 'lucide-react';
+import {useState} from 'react';
+import {authApi} from '../api/auth';
 import {useTheme} from '../hooks/useTheme';
 
 interface NavItem {
@@ -19,8 +21,20 @@ interface NavGroup {
 
 export default function Layout() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const [logoutError, setLogoutError] = useState('');
   const currentPath = location.pathname;
     const {theme, toggleTheme} = useTheme();
+
+  const logout = async () => {
+    setLogoutError('');
+    try {
+      await authApi.logout();
+      navigate('/auth', { replace: true });
+    } catch (error) {
+      setLogoutError(error instanceof Error ? error.message : '退出登录失败');
+    }
+  };
 
   // 按业务模块组织的导航项
   const navGroups: NavGroup[] = [
@@ -30,6 +44,7 @@ export default function Layout() {
       items: [
         { id: 'upload', path: '/upload', label: '上传简历', icon: Upload, description: 'AI 分析简历' },
         { id: 'resumes', path: '/history', label: '简历库', icon: FileStack, description: '管理所有简历' },
+        { id: 'hub', path: '/interview-hub', label: '面试中心', icon: Blocks, description: '统一启动文字/语音面试' },
         { id: 'interviews', path: '/interviews', label: '面试记录', icon: Users, description: '查看面试历史' },
         { id: 'schedule', path: '/interview-schedule', label: '面试日程', icon: CalendarClock, description: '管理面试安排' },
         { id: 'voice', path: '/voice-interview', label: '语音面试', icon: Mic, description: '实时语音模拟面试' },
@@ -94,6 +109,14 @@ export default function Layout() {
                           </>
                       )}
                   </button>
+                  <button
+                      type="button"
+                      onClick={() => void logout()}
+                      className="mt-2 w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-cyan-100 hover:bg-cyan-500/10"
+                  >
+                      <LogOut className="w-4 h-4" />退出登录
+                  </button>
+                  {logoutError && <p role="alert" className="text-sm text-red-300">{logoutError}</p>}
               </div>
 
         {/* 导航菜单 */}
