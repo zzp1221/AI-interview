@@ -56,7 +56,7 @@ public class AnswerEvaluationService {
     ) {}
 
     private record QuestionEvaluationDTO(
-            int questionIndex,
+            Integer questionIndex,
             int score,
             String feedback,
             String referenceAnswer,
@@ -64,8 +64,7 @@ public class AnswerEvaluationService {
     ) {}
 
     private record BatchEvaluationResult(
-            int startIndex,
-            int endIndex,
+            List<InterviewQuestionDTO> questions,
             EvaluationReportDTO report
     ) {}
 
@@ -103,7 +102,7 @@ public class AnswerEvaluationService {
 
         try {
             // 简历摘要（限制长度）
-            String resumeSummary = resumeText.length() > 500
+            String resumeSummary = resumeText == null ? "" : resumeText.length() > 500
                     ? resumeText.substring(0, 500) + "..."
                     : resumeText;
 
@@ -150,8 +149,10 @@ public class AnswerEvaluationService {
     private String buildQARecords(List<InterviewQuestionDTO> questions) {
         StringBuilder sb = new StringBuilder();
         for (InterviewQuestionDTO q : questions) {
-            sb.append(String.format("问题%d [%s]: %s\n",
-                    q.questionIndex() + 1, q.category(), q.question()));
+            String relation = q.isFollowUp() && q.parentQuestionIndex() != null
+                ? "，追问题，主问题 questionIndex=" + q.parentQuestionIndex() : "";
+            sb.append(String.format("questionIndex=%d [%s%s]: %s\n",
+                    q.questionIndex(), q.category(), relation, q.question()));
             sb.append(String.format("回答: %s\n\n",
                     q.userAnswer() != null ? q.userAnswer() : "(未回答)"));
         }
@@ -164,11 +165,25 @@ public class AnswerEvaluationService {
             List<InterviewQuestionDTO> questions
     ) {
         List<BatchEvaluationResult> results = new ArrayList<>();
-        for (int start = 0; start < questions.size(); start += evaluationBatchSize) {
-            int end = Math.min(start + evaluationBatchSize, questions.size());
+        for (int start = 0; start < questions.size();) {
+            int end = start;
+            while (end < questions.size()) {
+                int groupStart = end;
+                int parentIndex = questions.get(groupStart).questionIndex();
+                int groupEnd = groupStart + 1;
+                while (groupEnd < questions.size() && questions.get(groupEnd).isFollowUp()
+                    && Integer.valueOf(parentIndex).equals(questions.get(groupEnd).parentQuestionIndex())) {
+                    groupEnd++;
+                }
+                if (groupStart > start && groupEnd - start > evaluationBatchSize) {
+                    break;
+                }
+                end = groupEnd;
+            }
             List<InterviewQuestionDTO> batchQuestions = questions.subList(start, end);
             EvaluationReportDTO report = evaluateBatch(sessionId, resumeSummary, batchQuestions, start, end);
-            results.add(new BatchEvaluationResult(start, end, report));
+            results.add(new BatchEvaluationResult(batchQuestions, report));
+            start = end;
         }
         return results;
     }
@@ -213,23 +228,20 @@ public class AnswerEvaluationService {
     private List<QuestionEvaluationDTO> mergeQuestionEvaluations(List<BatchEvaluationResult> batchResults) {
         List<QuestionEvaluationDTO> merged = new ArrayList<>();
         for (BatchEvaluationResult result : batchResults) {
-            int expectedSize = result.endIndex() - result.startIndex();
             List<QuestionEvaluationDTO> current =
                     result.report() != null && result.report().questionEvaluations() != null
                             ? result.report().questionEvaluations()
                             : List.of();
-            for (int i = 0; i < expectedSize; i++) {
-                if (i < current.size() && current.get(i) != null) {
-                    merged.add(current.get(i));
-                } else {
-                    merged.add(new QuestionEvaluationDTO(
-                            result.startIndex() + i,
-                            0,
-                            "该题未成功生成评估结果，系统按 0 分处理。",
-                            "",
-                            List.of()
-                    ));
+            Map<Integer, QuestionEvaluationDTO> byIndex = new HashMap<>();
+            for (QuestionEvaluationDTO evaluation : current) {
+                if (evaluation != null && evaluation.questionIndex() != null) {
+                    byIndex.putIfAbsent(evaluation.questionIndex(), evaluation);
                 }
+            }
+            for (InterviewQuestionDTO question : result.questions()) {
+                int index = question.questionIndex();
+                merged.add(byIndex.getOrDefault(index, new QuestionEvaluationDTO(
+                    index, 0, "该题未成功生成评估结果，系统按 0 分处理。", "", List.of())));
             }
         }
         return merged;
@@ -414,7 +426,7 @@ public class AnswerEvaluationService {
 
             // 如果用户未回答该题，分数强制为 0
             boolean hasAnswer = q.userAnswer() != null && !q.userAnswer().isBlank();
-            int score = hasAnswer && eval != null ? eval.score() : 0;
+            int score = hasAnswer && eval != null ? Math.clamp(eval.score(), 0, 100) : 0;
 
             questionDetails.add(new QuestionEvaluation(
                     qIndex, q.question(), q.category(),

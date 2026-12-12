@@ -1,5 +1,31 @@
-﻿id: frontend
+id: frontend
 name: 前端工程
+categories:
+  - key: JAVASCRIPT
+    label: JavaScript/TypeScript
+    priority: CORE
+    ref: shared/javascript.md
+    shared: true
+  - key: REACT_VUE
+    label: React/Vue
+    priority: CORE
+    ref: shared/react-vue.md
+    shared: true
+  - key: BROWSER
+    label: 浏览器原理
+    priority: NORMAL
+    ref: shared/browser.md
+    shared: true
+  - key: NETWORK
+    label: 网络与操作系统
+    priority: NORMAL
+    ref: shared/network-os.md
+    shared: true
+  - key: SYSTEM_DESIGN
+    label: 系统设计
+    priority: NORMAL
+    ref: shared/system-design-scenarios.md
+    shared: true
 refs:
   - shared/javascript.md
   - shared/react-vue.md

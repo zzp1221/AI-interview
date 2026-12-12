@@ -8,6 +8,8 @@ import interview.modules.interview.model.InterviewAnswerEntity;
 import interview.modules.interview.model.InterviewQuestionDTO;
 import interview.modules.interview.model.InterviewReportDTO;
 import interview.modules.interview.model.InterviewSessionEntity;
+import interview.modules.interview.model.InterviewSessionEntity.SessionStatus;
+import interview.modules.interview.model.SubmitAnswerRequest;
 import interview.modules.interview.repository.InterviewAnswerRepository;
 import interview.modules.interview.repository.InterviewSessionRepository;
 import interview.modules.resume.model.ResumeEntity;
@@ -69,73 +71,68 @@ public class InterviewPersistenceService {
         }
     }
     
-    /**
-     * 更新会话状态
-     */
     @Transactional(rollbackFor = Exception.class)
-    public void updateSessionStatus(String sessionId, InterviewSessionEntity.SessionStatus status) {
-        Optional<InterviewSessionEntity> sessionOpt = sessionRepository.findBySessionId(sessionId);
-        if (sessionOpt.isPresent()) {
-            InterviewSessionEntity session = sessionOpt.get();
-            session.setStatus(status);
-            if (status == InterviewSessionEntity.SessionStatus.COMPLETED ||
-                status == InterviewSessionEntity.SessionStatus.EVALUATED) {
-                session.setCompletedAt(LocalDateTime.now());
-            }
-            sessionRepository.save(session);
+    public void startSession(String sessionId) {
+        InterviewSessionEntity session = requireSessionForUpdate(sessionId);
+        if (session.getStatus() == SessionStatus.CREATED) {
+            session.setStatus(SessionStatus.IN_PROGRESS);
         }
     }
 
-    /**
-     * 更新评估状态
-     */
     @Transactional(rollbackFor = Exception.class)
-    public void updateEvaluateStatus(String sessionId, AsyncTaskStatus status, String error) {
-        Optional<InterviewSessionEntity> sessionOpt = sessionRepository.findBySessionId(sessionId);
-        if (sessionOpt.isPresent()) {
-            InterviewSessionEntity session = sessionOpt.get();
-            session.setEvaluateStatus(status);
-            if (error != null) {
-                session.setEvaluateError(error.length() > 500 ? error.substring(0, 500) : error);
-            } else {
-                session.setEvaluateError(null);
-            }
-            sessionRepository.save(session);
-            log.debug("评估状态已更新: sessionId={}, status={}", sessionId, status);
-        }
+    public void completeSession(String sessionId) {
+        InterviewSessionEntity session = requireSessionForUpdate(sessionId);
+        ensureSessionOpen(session);
+        markCompleted(session);
     }
-    
+
     /**
-     * 更新当前问题索引
+     * 将答案、当前题号和交卷状态作为一次事务保存。
      */
     @Transactional(rollbackFor = Exception.class)
-    public void updateCurrentQuestionIndex(String sessionId, int index) {
-        Optional<InterviewSessionEntity> sessionOpt = sessionRepository.findBySessionId(sessionId);
-        if (sessionOpt.isPresent()) {
-            InterviewSessionEntity session = sessionOpt.get();
-            session.setCurrentQuestionIndex(index);
-            session.setStatus(InterviewSessionEntity.SessionStatus.IN_PROGRESS);
-            sessionRepository.save(session);
-        }
-    }
-    
-    /**
-     * 保存面试答案
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public InterviewAnswerEntity saveAnswer(String sessionId, int questionIndex,
-                                            String question, String category,
-                                            String userAnswer, int score, String feedback) {
-        Optional<InterviewSessionEntity> sessionOpt = sessionRepository.findBySessionId(sessionId);
-        if (sessionOpt.isEmpty()) {
-            throw new BusinessException(ErrorCode.INTERVIEW_SESSION_NOT_FOUND);
+    public void saveProgress(SubmitAnswerRequest request, InterviewQuestionDTO question,
+                             int nextIndex, boolean completed) {
+        InterviewSessionEntity session = requireSessionForUpdate(request.sessionId());
+        ensureSessionOpen(session);
+        if (!request.questionIndex().equals(session.getCurrentQuestionIndex())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "面试进度已变化，请刷新后继续");
         }
 
+        writeAnswer(session, request.questionIndex(), question.question(), question.category(), request.answer());
+        session.setCurrentQuestionIndex(nextIndex);
+        if (completed) {
+            markCompleted(session);
+        } else {
+            session.setStatus(SessionStatus.IN_PROGRESS);
+        }
+    }
+
+    private InterviewSessionEntity requireSessionForUpdate(String sessionId) {
+        return sessionRepository.findBySessionIdForUpdate(sessionId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.INTERVIEW_SESSION_NOT_FOUND));
+    }
+
+    private void ensureSessionOpen(InterviewSessionEntity session) {
+        if (session.getStatus() == SessionStatus.COMPLETED || session.getStatus() == SessionStatus.EVALUATED) {
+            throw new BusinessException(ErrorCode.INTERVIEW_ALREADY_COMPLETED);
+        }
+    }
+
+    private void markCompleted(InterviewSessionEntity session) {
+        session.setStatus(SessionStatus.COMPLETED);
+        session.setCompletedAt(LocalDateTime.now());
+        session.setEvaluateStatus(AsyncTaskStatus.PENDING);
+        session.setEvaluateError(null);
+    }
+
+    private void writeAnswer(InterviewSessionEntity session, int questionIndex,
+                             String question, String category, String userAnswer) {
+        String sessionId = session.getSessionId();
         InterviewAnswerEntity answer = answerRepository
             .findBySession_SessionIdAndQuestionIndex(sessionId, questionIndex)
             .orElseGet(() -> {
                 InterviewAnswerEntity created = new InterviewAnswerEntity();
-                created.setSession(sessionOpt.get());
+                created.setSession(session);
                 created.setQuestionIndex(questionIndex);
                 return created;
             });
@@ -143,14 +140,10 @@ public class InterviewPersistenceService {
         answer.setQuestion(question);
         answer.setCategory(category);
         answer.setUserAnswer(userAnswer);
-        answer.setScore(score);
-        answer.setFeedback(feedback);
-
-        InterviewAnswerEntity saved = answerRepository.save(answer);
-        log.info("面试答案已保存: sessionId={}, questionIndex={}, score={}", 
-                sessionId, questionIndex, score);
-        
-        return saved;
+        answer.setScore(0);
+        answer.setFeedback(null);
+        answerRepository.save(answer);
+        log.info("面试答案已保存: sessionId={}, questionIndex={}", sessionId, questionIndex);
     }
     
     /**
@@ -232,6 +225,7 @@ public class InterviewPersistenceService {
 
         } catch (JacksonException e) {
             log.error("序列化报告失败: {}", e.getMessage(), e);
+            throw new BusinessException(ErrorCode.INTERVIEW_EVALUATION_FAILED, "保存评估报告失败");
         }
     }
     
@@ -242,11 +236,24 @@ public class InterviewPersistenceService {
         return sessionRepository.findBySessionId(sessionId);
     }
 
-    /**
-     * 获取全部面试会话（按创建时间倒序）
-     */
-    public List<InterviewSessionEntity> findAll() {
-        return sessionRepository.findAllByOrderByCreatedAtDesc();
+    public Optional<InterviewSessionEntity> findBySessionIdWithResume(String sessionId) {
+        return sessionRepository.findBySessionIdWithResume(sessionId);
+    }
+
+    public List<InterviewSessionEntity> findForUser(Long userId) {
+        return sessionRepository.findByResume_UserIdOrderByCreatedAtDesc(userId);
+    }
+
+    public void requireUserSession(String sessionId, Long userId) {
+        if (!sessionRepository.existsBySessionIdAndResume_UserId(sessionId, userId)) {
+            throw new BusinessException(ErrorCode.INTERVIEW_SESSION_NOT_FOUND);
+        }
+    }
+
+    public void requireUserResume(Long resumeId, Long userId) {
+        if (resumeRepository.findByIdAndUserId(resumeId, userId).isEmpty()) {
+            throw new BusinessException(ErrorCode.RESUME_NOT_FOUND);
+        }
     }
     
     /**

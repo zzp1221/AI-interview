@@ -3,7 +3,9 @@ package interview.modules.interview.repository;
 import interview.modules.interview.model.InterviewSessionEntity;
 import interview.modules.interview.model.InterviewSessionEntity.SessionStatus;
 import interview.modules.resume.model.ResumeEntity;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -21,6 +23,10 @@ public interface InterviewSessionRepository extends JpaRepository<InterviewSessi
      * 根据会话ID查找
      */
     Optional<InterviewSessionEntity> findBySessionId(String sessionId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM InterviewSessionEntity s WHERE s.sessionId = :sessionId")
+    Optional<InterviewSessionEntity> findBySessionIdForUpdate(@Param("sessionId") String sessionId);
 
     /**
      * 根据会话ID查找（同时加载关联的简历）
@@ -59,8 +65,7 @@ public interface InterviewSessionRepository extends JpaRepository<InterviewSessi
         List<SessionStatus> statuses
     );
 
-    /**
-     * 按创建时间倒序查询所有会话
-     */
-    List<InterviewSessionEntity> findAllByOrderByCreatedAtDesc();
+    List<InterviewSessionEntity> findByResume_UserIdOrderByCreatedAtDesc(Long userId);
+
+    boolean existsBySessionIdAndResume_UserId(String sessionId, Long userId);
 }

@@ -9,15 +9,7 @@
 {difficultyDescription}
 
 ## 问题分布要求
-| 类型 | 数量 |
-|------|------|
-| PROJECT | {projectCount} |
-| MYSQL | {mysqlCount} |
-| REDIS | {redisCount} |
-| JAVA_BASIC | {javaBasicCount} |
-| JAVA_COLLECTION | {javaCollectionCount} |
-| JAVA_CONCURRENT | {javaConcurrentCount} |
-| SPRING/SPRING_BOOT | {springCount} |
+{skillDistribution}
 
 ## 简历内容（可用于贴合候选人经历）
 ---简历内容开始---

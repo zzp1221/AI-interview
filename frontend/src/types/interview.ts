@@ -27,12 +27,14 @@ export type QuestionType =
   | 'MYSQL' 
   | 'REDIS' 
   | 'SPRING' 
-  | 'SPRING_BOOT';
+  | 'SPRING_BOOT'
+  | 'GENERAL';
 
 export interface SkillCategory {
   key: string;
   label: string;
   priority: 'CORE' | 'NORMAL';
+  ref?: string | null;
 }
 
 export interface CreateInterviewRequest {
@@ -44,6 +46,7 @@ export interface CreateInterviewRequest {
   difficulty?: 'junior' | 'mid' | 'senior';
   customCategories?: SkillCategory[];
   jdText?: string;
+  requestId?: string;
 }
 
 export interface SubmitAnswerRequest {

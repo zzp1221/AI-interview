@@ -22,7 +22,8 @@ public record InterviewQuestionDTO(
         MYSQL,            // MySQL
         REDIS,            // Redis
         SPRING,           // Spring
-        SPRING_BOOT       // Spring Boot
+        SPRING_BOOT,      // Spring Boot
+        GENERAL           // 其他预设方向或自定义 JD
     }
 
     /**

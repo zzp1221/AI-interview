@@ -1,6 +1,7 @@
 package interview.modules.interview;
 
 import interview.common.result.Result;
+import interview.common.security.CurrentUserProvider;
 import interview.modules.interview.model.CreateInterviewRequest;
 import interview.modules.interview.model.InterviewDetailDTO;
 import interview.modules.interview.model.InterviewReportDTO;
@@ -40,10 +41,11 @@ public class InterviewController {
     private final InterviewSessionService interviewSessionService;
     private final InterviewHistoryService interviewHistoryService;
     private final InterviewPersistenceService interviewPersistenceService;
+    private final CurrentUserProvider currentUserProvider;
 
     @GetMapping("/api/interview/sessions")
     public Result<List<SessionListItemDTO>> listSessions() {
-        List<SessionListItemDTO> items = interviewPersistenceService.findAll().stream()
+        List<SessionListItemDTO> items = interviewPersistenceService.findForUser(currentUserProvider.getRequiredUserId()).stream()
                 .map(SessionListItemDTO::from)
                 .toList();
         return Result.success(items);
@@ -51,26 +53,30 @@ public class InterviewController {
 
     @PostMapping("/api/interview/sessions")
     public Result<InterviewSessionDTO> createSession(@Valid @RequestBody CreateInterviewRequest request) {
+        interviewPersistenceService.requireUserResume(request.resumeId(), currentUserProvider.getRequiredUserId());
         return Result.success(interviewSessionService.createSession(request));
     }
 
     @GetMapping("/api/interview/sessions/{sessionId}")
     public Result<InterviewSessionDTO> getSession(@PathVariable String sessionId) {
+        requireAccess(sessionId);
         return Result.success(interviewSessionService.getSession(sessionId));
     }
 
     @GetMapping("/api/interview/sessions/{sessionId}/unfinished")
     public Result<InterviewSessionDTO> getSessionAsUnfinished(@PathVariable String sessionId) {
-        return Result.success(interviewSessionService.getSession(sessionId));
+        return getSession(sessionId);
     }
 
     @GetMapping("/api/interview/sessions/unfinished/{resumeId}")
     public Result<InterviewSessionDTO> findUnfinishedSession(@PathVariable Long resumeId) {
+        interviewPersistenceService.requireUserResume(resumeId, currentUserProvider.getRequiredUserId());
         return Result.success(interviewSessionService.findUnfinishedSession(resumeId).orElse(null));
     }
 
     @GetMapping("/api/interview/sessions/{sessionId}/question")
     public Result<Map<String, Object>> getCurrentQuestion(@PathVariable String sessionId) {
+        requireAccess(sessionId);
         return Result.success(interviewSessionService.getCurrentQuestionResponse(sessionId));
     }
 
@@ -79,6 +85,7 @@ public class InterviewController {
             @PathVariable String sessionId,
             @Valid @RequestBody AnswerPayload payload
     ) {
+        requireAccess(sessionId);
         return Result.success(interviewSessionService.submitAnswer(payload.toSubmitRequest(sessionId)));
     }
 
@@ -87,28 +94,33 @@ public class InterviewController {
             @PathVariable String sessionId,
             @Valid @RequestBody AnswerPayload payload
     ) {
+        requireAccess(sessionId);
         interviewSessionService.saveAnswer(payload.toSubmitRequest(sessionId));
         return Result.success();
     }
 
     @PostMapping("/api/interview/sessions/{sessionId}/complete")
     public Result<Void> completeInterview(@PathVariable String sessionId) {
+        requireAccess(sessionId);
         interviewSessionService.completeInterview(sessionId);
         return Result.success();
     }
 
     @GetMapping("/api/interview/sessions/{sessionId}/report")
     public Result<InterviewReportDTO> getReport(@PathVariable String sessionId) {
+        requireAccess(sessionId);
         return Result.success(interviewSessionService.generateReport(sessionId));
     }
 
     @GetMapping("/api/interview/sessions/{sessionId}/details")
     public Result<InterviewDetailDTO> getInterviewDetail(@PathVariable String sessionId) {
+        requireAccess(sessionId);
         return Result.success(interviewHistoryService.getInterviewDetail(sessionId));
     }
 
     @GetMapping("/api/interview/sessions/{sessionId}/export")
     public ResponseEntity<byte[]> exportInterviewPdf(@PathVariable String sessionId) {
+        requireAccess(sessionId);
         byte[] pdfBytes = interviewHistoryService.exportInterviewPdf(sessionId);
         String filename = "面试报告_" + sessionId + ".pdf";
         return ResponseEntity.ok()
@@ -122,8 +134,13 @@ public class InterviewController {
 
     @DeleteMapping("/api/interview/sessions/{sessionId}")
     public Result<Void> deleteInterview(@PathVariable String sessionId) {
-        interviewPersistenceService.deleteSessionBySessionId(sessionId);
+        requireAccess(sessionId);
+        interviewSessionService.deleteSession(sessionId);
         return Result.success();
+    }
+
+    private void requireAccess(String sessionId) {
+        interviewPersistenceService.requireUserSession(sessionId, currentUserProvider.getRequiredUserId());
     }
 
     public record AnswerPayload(

@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 创建面试会话请求
@@ -26,12 +27,14 @@ public record CreateInterviewRequest(
     String skillId,         // 面试方向（预设技能ID，如 java-backend / frontend / custom）
     String difficulty,      // 难度（junior / mid / senior）
     List<SkillCategoryPayload> customCategories, // 自定义JD解析后的方向
-    String jdText           // 自定义JD文本
+    String jdText,          // 自定义JD文本
+    UUID requestId          // 创建操作重试时复用
 ) {
     public record SkillCategoryPayload(
             String key,
             String label,
-            String priority
+            String priority,
+            String ref
     ) {
     }
 }

@@ -4,7 +4,7 @@ export interface CategoryDTO {
   key: string;
   label: string;
   priority: 'CORE' | 'NORMAL';
-  ref?: string;
+  ref?: string | null;
   shared?: boolean;
 }
 

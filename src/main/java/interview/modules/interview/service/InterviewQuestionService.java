@@ -4,6 +4,7 @@ import interview.common.ai.StructuredOutputInvoker;
 import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
 import interview.modules.interview.model.InterviewQuestionDTO;
+import interview.modules.interview.skill.InterviewSkillService.CategoryDTO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -18,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -59,7 +61,7 @@ public class InterviewQuestionService {
         int project = Math.max(1, (int) Math.round(total * PROJECT_RATIO));
         int mysql = Math.max(1, (int) Math.round(total * MYSQL_RATIO));
         int redis = Math.max(1, (int) Math.round(total * REDIS_RATIO));
-        int javaBasic = Math.max(1, (int) Math.round(total * JAVA_BASIC_RATIO));
+        int javaBasic = (int) Math.round(total * JAVA_BASIC_RATIO);
         int javaCollection = (int) Math.round(total * JAVA_COLLECTION_RATIO);
         int javaConcurrent = (int) Math.round(total * JAVA_CONCURRENT_RATIO);
         int spring = total - project - mysql - redis - javaBasic - javaCollection - javaConcurrent;
@@ -115,6 +117,7 @@ public class InterviewQuestionService {
             int questionCount,
             List<String> historicalQuestions,
             String skillContext,
+            List<CategoryDTO> categories,
             String difficulty
     ) {
         log.info("开始生成面试问题，简历长度: {}, 问题数量: {}, 历史问题数: {}",
@@ -124,10 +127,10 @@ public class InterviewQuestionService {
         QuestionDistribution distribution = calculateDistribution(questionCount);
 
         try {
-            PromptTemplate selectedSystemTemplate = useSkillPrompt(skillContext)
+            PromptTemplate selectedSystemTemplate = !categories.isEmpty()
                     ? skillSystemPromptTemplate
                     : resumeSystemPromptTemplate;
-            PromptTemplate selectedUserTemplate = useSkillPrompt(skillContext)
+            PromptTemplate selectedUserTemplate = !categories.isEmpty()
                     ? skillUserPromptTemplate
                     : resumeUserPromptTemplate;
 
@@ -147,6 +150,7 @@ public class InterviewQuestionService {
             variables.put("followUpCount", followUpCount);
             variables.put("resumeText", resumeText);
             variables.put("skillContext", skillContext == null || skillContext.isBlank() ? "默认Java后端综合面试" : skillContext);
+            variables.put("skillDistribution", buildSkillDistribution(questionCount, categories));
             variables.put("difficultyDescription", mapDifficultyDescription(difficulty));
 
             // 添加历史问题
@@ -183,7 +187,10 @@ public class InterviewQuestionService {
             }
 
             // 转换为业务对象
-            List<InterviewQuestionDTO> questions = convertToQuestions(dto);
+            List<InterviewQuestionDTO> questions = convertToQuestions(dto, questionCount);
+            if (questions.size() != questionCount * (followUpCount + 1)) {
+                return generateDefaultQuestions(questionCount, categories);
+            }
             log.info("成功生成 {} 个面试问题", questions.size());
 
             return questions;
@@ -191,7 +198,7 @@ public class InterviewQuestionService {
         } catch (Exception e) {
             log.error("生成面试问题失败: {}", e.getMessage(), e);
             // 返回默认问题集
-            return generateDefaultQuestions(questionCount);
+            return generateDefaultQuestions(questionCount, categories);
         }
     }
 
@@ -206,18 +213,37 @@ public class InterviewQuestionService {
         };
     }
 
-    private boolean useSkillPrompt(String skillContext) {
-        if (skillContext == null || skillContext.isBlank()) {
-            return false;
+    private String buildSkillDistribution(int count, List<CategoryDTO> categories) {
+        if (categories.isEmpty()) {
+            return "";
         }
-        String normalized = skillContext.trim();
-        return !normalized.contains("默认Java后端综合面试");
+        List<CategoryDTO> ordered = new ArrayList<>(categories);
+        ordered.sort(java.util.Comparator.comparing(category -> !"CORE".equals(category.priority())));
+        int[] quantities = new int[ordered.size()];
+        int assigned = 0;
+        for (int round = 0; assigned < count; round++) {
+            for (int index = 0; index < ordered.size() && assigned < count; index++) {
+                int weight = "CORE".equals(ordered.get(index).priority()) ? 2 : 1;
+                if (round % 2 < weight) {
+                    quantities[index]++;
+                    assigned++;
+                }
+            }
+        }
+        List<String> rows = new ArrayList<>();
+        for (int index = 0; index < ordered.size(); index++) {
+            CategoryDTO category = ordered.get(index);
+            if (quantities[index] > 0) {
+                rows.add("- " + category.label() + " (" + category.key() + "): " + quantities[index] + " 题");
+            }
+        }
+        return String.join("\n", rows);
     }
 
     /**
      * 转换DTO为业务对象
      */
-    private List<InterviewQuestionDTO> convertToQuestions(QuestionListDTO dto) {
+    private List<InterviewQuestionDTO> convertToQuestions(QuestionListDTO dto, int questionCount) {
         List<InterviewQuestionDTO> questions = new ArrayList<>();
         int index = 0;
 
@@ -225,24 +251,29 @@ public class InterviewQuestionService {
             return questions;
         }
 
+        int mainCount = 0;
         for (QuestionDTO q : dto.questions()) {
             if (q == null || q.question() == null || q.question().isBlank()) {
                 continue;
             }
             InterviewQuestionDTO.QuestionType type = parseQuestionType(q.type());
+            String category = q.category() == null || q.category().isBlank() ? "综合能力" : q.category();
             int mainQuestionIndex = index;
-            questions.add(InterviewQuestionDTO.create(index++, q.question(), type, q.category(), false, null));
+            questions.add(InterviewQuestionDTO.create(index++, q.question(), type, category, false, null));
 
             List<String> followUps = sanitizeFollowUps(q.followUps());
-            for (int i = 0; i < followUps.size(); i++) {
+            for (int i = 0; i < followUpCount; i++) {
                 questions.add(InterviewQuestionDTO.create(
                         index++,
-                        followUps.get(i),
+                        i < followUps.size() ? followUps.get(i) : buildDefaultFollowUp(q.question(), i + 1),
                         type,
-                        buildFollowUpCategory(q.category(), i + 1),
+                        buildFollowUpCategory(category, i + 1),
                         true,
                         mainQuestionIndex
                 ));
+            }
+            if (++mainCount == questionCount) {
+                break;
             }
         }
 
@@ -251,16 +282,17 @@ public class InterviewQuestionService {
 
     private InterviewQuestionDTO.QuestionType parseQuestionType(String typeStr) {
         try {
-            return InterviewQuestionDTO.QuestionType.valueOf(typeStr.toUpperCase());
-        } catch (Exception e) {
-            return InterviewQuestionDTO.QuestionType.JAVA_BASIC;
+            return typeStr == null ? InterviewQuestionDTO.QuestionType.GENERAL
+                : InterviewQuestionDTO.QuestionType.valueOf(typeStr.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return InterviewQuestionDTO.QuestionType.GENERAL;
         }
     }
 
     /**
      * 生成默认问题（备用）
      */
-    private List<InterviewQuestionDTO> generateDefaultQuestions(int count) {
+    private List<InterviewQuestionDTO> generateDefaultQuestions(int count, List<CategoryDTO> categories) {
         List<InterviewQuestionDTO> questions = new ArrayList<>();
 
         String[][] defaultQuestions = {
@@ -276,11 +308,35 @@ public class InterviewQuestionService {
                 {"线程池的核心参数有哪些？如何合理配置？", "JAVA_CONCURRENT", "Java并发"},
         };
 
+        String[] prompts = {
+            "请结合一个实际项目说明你如何运用%s，并说明当时解决的问题。",
+            "请说明%s中你常用的方案，以及你选择它的条件和限制。",
+            "请描述如何测试和验证%s相关功能，哪些边界场景需要覆盖？",
+            "请举例说明%s相关的故障应如何定位，并给出验证修复效果的方法。",
+            "请比较%s场景下的两种常见方案，并解释它们各自的取舍。",
+            "请说明在需求变化时，你会如何调整%s的实现，并控制迁移风险。",
+            "请结合一次团队协作说明你如何评审和维护%s相关的实现。"
+        };
+        List<CategoryDTO> fallbackCategories = categories.isEmpty()
+            ? List.of(new CategoryDTO("PROJECT", "项目经验", "CORE", null, false),
+                new CategoryDTO("JAVA_BASIC", "Java基础", "NORMAL", null, false),
+                new CategoryDTO("SPRING", "Spring体系", "NORMAL", null, false))
+            : categories;
         int index = 0;
-        for (int i = 0; i < Math.min(count, defaultQuestions.length); i++) {
-            String mainQuestion = defaultQuestions[i][0];
-            InterviewQuestionDTO.QuestionType type = InterviewQuestionDTO.QuestionType.valueOf(defaultQuestions[i][1]);
-            String category = defaultQuestions[i][2];
+        for (int i = 0; i < count; i++) {
+            String mainQuestion;
+            InterviewQuestionDTO.QuestionType type;
+            String category;
+            if (categories.isEmpty() && i < defaultQuestions.length) {
+                mainQuestion = defaultQuestions[i][0];
+                type = parseQuestionType(defaultQuestions[i][1]);
+                category = defaultQuestions[i][2];
+            } else {
+                CategoryDTO fallback = fallbackCategories.get(i % fallbackCategories.size());
+                category = fallback.label();
+                type = parseQuestionType(fallback.key());
+                mainQuestion = prompts[i / fallbackCategories.size() % prompts.length].formatted(category);
+            }
             questions.add(InterviewQuestionDTO.create(
                     index++,
                     mainQuestion,

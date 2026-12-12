@@ -1,5 +1,31 @@
-﻿id: python-backend
+id: python-backend
 name: Python 后端
+categories:
+  - key: PYTHON_BASIC
+    label: Python基础
+    priority: CORE
+    ref: shared/python-basic.md
+    shared: true
+  - key: DJANGO_FLASK
+    label: Django/Flask
+    priority: CORE
+    ref: shared/django-flask.md
+    shared: true
+  - key: DATABASE
+    label: 数据库
+    priority: NORMAL
+    ref: shared/database.md
+    shared: true
+  - key: REDIS
+    label: Redis
+    priority: NORMAL
+    ref: shared/redis.md
+    shared: true
+  - key: DISTRIBUTED
+    label: 分布式
+    priority: NORMAL
+    ref: shared/distributed.md
+    shared: true
 refs:
   - shared/python-basic.md
   - shared/django-flask.md

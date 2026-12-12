@@ -20,6 +20,7 @@ interface InterviewChatPanelProps {
   onSubmit: () => void;
   onCompleteEarly: () => void;
   isSubmitting: boolean;
+  error: string;
   showCompleteConfirm: boolean;
   onShowCompleteConfirm: (show: boolean) => void;
 }
@@ -36,6 +37,7 @@ export default function InterviewChatPanel({
   onSubmit,
   // onCompleteEarly, // 暂时未使用
   isSubmitting,
+  error,
   // showCompleteConfirm, // 暂时未使用
   onShowCompleteConfirm
 }: InterviewChatPanelProps) {
@@ -93,6 +95,7 @@ export default function InterviewChatPanel({
 
         {/* 输入区域 */}
             <div className="border-t border-slate-200 dark:border-slate-600 p-4 bg-slate-50 dark:bg-slate-700/50">
+          {error && <p role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
           <div className="flex gap-3">
             <textarea
               value={answer}

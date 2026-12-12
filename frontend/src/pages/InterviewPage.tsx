@@ -1,11 +1,11 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'framer-motion';
 import {interviewApi} from '../api/interview';
 import { skillApi, type CategoryDTO, type SkillDTO } from '../api/skill';
 import ConfirmDialog from '../components/ConfirmDialog';
 import InterviewConfigPanel from '../components/InterviewConfigPanel';
 import InterviewChatPanel from '../components/InterviewChatPanel';
-import type {InterviewQuestion, InterviewSession} from '../types/interview';
+import type {CreateInterviewRequest, InterviewQuestion, InterviewSession} from '../types/interview';
 
 type InterviewStage = 'config' | 'interview';
 
@@ -21,6 +21,16 @@ interface InterviewProps {
   resumeId?: number;
   onBack: () => void;
   onInterviewComplete: () => void;
+}
+
+type PendingInterview = Omit<CreateInterviewRequest, 'resumeText'>;
+
+function createRequestId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
 export default function Interview({ resumeText, resumeId, onBack, onInterviewComplete }: InterviewProps) {
@@ -44,11 +54,32 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
   const [customJdText, setCustomJdText] = useState('');
   const [customCategories, setCustomCategories] = useState<CategoryDTO[]>([]);
   const [parsingJd, setParsingJd] = useState(false);
+  const pendingKey = `text-interview-pending:${resumeId ?? ''}`;
+  const submitted = useRef(false);
+  const creating = useRef(false);
+  const resumedCreation = useRef(false);
 
   // 检查是否有未完成的面试（组件挂载时和resumeId变化时）
   useEffect(() => {
-    if (resumeId) {
-      checkUnfinishedSession();
+    if (!resumeId || resumedCreation.current) return;
+    resumedCreation.current = true;
+    let pending: PendingInterview | null = null;
+    try {
+      const saved = sessionStorage.getItem(pendingKey);
+      pending = saved ? JSON.parse(saved) as PendingInterview : null;
+    } catch {
+      // A storage failure should leave the regular start flow available.
+    }
+    if (pending?.requestId && pending.resumeId === resumeId) {
+      setQuestionCount(pending.questionCount);
+      setForceCreateNew(Boolean(pending.forceCreate));
+      setSkillId(pending.skillId ?? 'java-backend');
+      setDifficulty(pending.difficulty ?? 'mid');
+      setCustomJdText(pending.jdText ?? '');
+      setCustomCategories(pending.customCategories ?? []);
+      void startInterview(pending);
+    } else {
+      void checkUnfinishedSession();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumeId]);
@@ -96,20 +127,18 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
     setForceCreateNew(true);  // 标记需要强制创建新会话
   };
 
-    const restoreSession = (sessionToRestore: InterviewSession) => {
+  const restoreSession = (sessionToRestore: InterviewSession) => {
+    if (sessionToRestore.status === 'COMPLETED' || sessionToRestore.status === 'EVALUATED') {
+      onInterviewComplete();
+      return;
+    }
     setSession(sessionToRestore);
 
-        // 恢复当前问题
     const currentQ = sessionToRestore.questions[sessionToRestore.currentQuestionIndex];
     if (currentQ) {
       setCurrentQuestion(currentQ);
+      setAnswer(currentQ.userAnswer ?? '');
 
-        // 如果当前问题已有答案，显示在输入框中
-      if (currentQ.userAnswer) {
-        setAnswer(currentQ.userAnswer);
-      }
-
-        // 恢复消息历史
       const restoredMessages: Message[] = [];
       for (let i = 0; i <= sessionToRestore.currentQuestionIndex; i++) {
         const q = sessionToRestore.questions[i];
@@ -119,7 +148,7 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
           category: q.category,
           questionIndex: i
         });
-        if (q.userAnswer) {
+        if (q.userAnswer && i < sessionToRestore.currentQuestionIndex) {
           restoredMessages.push({
             type: 'user',
             content: q.userAnswer
@@ -129,7 +158,7 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
       setMessages(restoredMessages);
     }
 
-        setStage('interview');
+    setStage('interview');
   };
 
   const handleParseJd = async () => {
@@ -149,115 +178,117 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
     }
   };
 
-    const startInterview = async () => {
+  const startInterview = async (pending?: PendingInterview) => {
+    if (creating.current) return;
+    creating.current = true;
     setIsCreating(true);
     setError('');
 
-        try {
-      // 创建新面试（如果 forceCreateNew 为 true，则强制创建新会话）
-      const newSession = await interviewApi.createSession({
-        resumeText,
+    try {
+      const config: PendingInterview = pending ?? {
         questionCount,
         resumeId,
         forceCreate: forceCreateNew,
         skillId,
         difficulty,
         customCategories: skillId === 'custom'
-          ? customCategories.map(cat => ({ key: cat.key, label: cat.label, priority: cat.priority }))
+          ? customCategories.map(cat => ({ key: cat.key, label: cat.label, priority: cat.priority, ref: cat.ref ?? null }))
           : undefined,
         jdText: skillId === 'custom' ? customJdText : undefined
-      });
-
-            // 重置强制创建标志
-      setForceCreateNew(false);
-
-            // 如果返回的是未完成的会话（currentQuestionIndex > 0 或已有答案），恢复它
-            const hasProgress = newSession.currentQuestionIndex > 0 ||
-                          newSession.questions.some(q => q.userAnswer) ||
-                          newSession.status === 'IN_PROGRESS';
-
-            if (hasProgress) {
-        // 这是恢复的会话
-        restoreSession(newSession);
-      } else {
-        // 全新的会话
-        setSession(newSession);
-
-                if (newSession.questions.length > 0) {
-          const firstQuestion = newSession.questions[0];
-          setCurrentQuestion(firstQuestion);
-          setMessages([{
-            type: 'interviewer',
-            content: firstQuestion.question,
-            category: firstQuestion.category,
-            questionIndex: 0
-          }]);
+      };
+      const {requestId: pendingId, ...parameters} = config;
+      let requestId = pendingId ?? createRequestId();
+      try {
+        const saved = sessionStorage.getItem(pendingKey);
+        if (!pendingId && saved) {
+          const {requestId: savedId, ...savedParameters} = JSON.parse(saved) as PendingInterview;
+          if (savedId && JSON.stringify(savedParameters) === JSON.stringify(parameters)) {
+            requestId = savedId;
+          }
         }
-
-                setStage('interview');
+        sessionStorage.setItem(pendingKey, JSON.stringify({...parameters, requestId}));
+      } catch {
+        // Creation still works with storage disabled.
       }
+      const newSession = await interviewApi.createSession({...parameters, resumeText, requestId});
+      try {
+        sessionStorage.removeItem(pendingKey);
+      } catch {
+        // The request ID remains safe to reuse.
+      }
+      setForceCreateNew(false);
+      restoreSession(newSession);
     } catch (err) {
-      setError('创建面试失败，请重试');
-      console.error(err);
-      setForceCreateNew(false);  // 出错时也重置标志
+      setError(err instanceof Error ? err.message : '创建面试失败，请重试');
     } finally {
+      creating.current = false;
       setIsCreating(false);
     }
   };
 
-    const handleSubmitAnswer = async () => {
-    if (!answer.trim() || !session || !currentQuestion) return;
+  const handleSubmitAnswer = async () => {
+    const submittedAnswer = answer.trim();
+    if (!submittedAnswer || !session || !currentQuestion || submitted.current) return;
 
+    submitted.current = true;
     setIsSubmitting(true);
-
-    const userMessage: Message = {
-      type: 'user',
-      content: answer
-    };
-    setMessages(prev => [...prev, userMessage]);
+    setError('');
 
     try {
       const response = await interviewApi.submitAnswer({
         sessionId: session.sessionId,
         questionIndex: currentQuestion.questionIndex,
-        answer: answer.trim()
+        answer: submittedAnswer
       });
 
       setAnswer('');
 
-      if (response.hasNextQuestion && response.nextQuestion) {
-        setCurrentQuestion(response.nextQuestion);
-        setMessages(prev => [...prev, {
+      const nextQuestion = response.nextQuestion;
+      if (response.hasNextQuestion && nextQuestion) {
+        setCurrentQuestion(nextQuestion);
+        setMessages(prev => [...prev, {type: 'user', content: submittedAnswer}, {
           type: 'interviewer',
-          content: response.nextQuestion!.question,
-          category: response.nextQuestion!.category,
-          questionIndex: response.nextQuestion!.questionIndex
+          content: nextQuestion.question,
+          category: nextQuestion.category,
+          questionIndex: nextQuestion.questionIndex
         }]);
       } else {
         // 面试已完成，评估将在后台进行，跳转到面试记录页
         onInterviewComplete();
       }
     } catch (err) {
-      setError('提交答案失败，请重试');
-      console.error(err);
+      try {
+        const latest = await interviewApi.getSession(session.sessionId);
+        if (latest.currentQuestionIndex !== currentQuestion.questionIndex
+            || latest.status === 'COMPLETED' || latest.status === 'EVALUATED') {
+          restoreSession(latest);
+          return;
+        }
+      } catch {
+        // Keep the draft available if progress cannot be fetched.
+      }
+      setError(err instanceof Error ? err.message : '提交答案失败，请重试');
     } finally {
+      submitted.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleCompleteEarly = async () => {
-    if (!session) return;
+    if (!session || submitted.current) return;
 
+    submitted.current = true;
     setIsSubmitting(true);
+    setError('');
     try {
       await interviewApi.completeInterview(session.sessionId);
       setShowCompleteConfirm(false);
       // 面试已完成，评估将在后台进行，跳转到面试记录页
       onInterviewComplete();
     } catch (err) {
-      setError('提前交卷失败，请重试');
-      console.error(err);
+      setError(err instanceof Error ? err.message : '提前交卷失败，请重试');
     } finally {
+      submitted.current = false;
       setIsSubmitting(false);
     }
   };
@@ -268,7 +299,7 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
       <InterviewConfigPanel
         questionCount={questionCount}
         onQuestionCountChange={setQuestionCount}
-        onStart={startInterview}
+        onStart={() => void startInterview()}
         isCreating={isCreating}
         checkingUnfinished={checkingUnfinished}
         unfinishedSession={unfinishedSession}
@@ -306,6 +337,7 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
         onSubmit={handleSubmitAnswer}
         onCompleteEarly={handleCompleteEarly}
         isSubmitting={isSubmitting}
+        error={error}
         showCompleteConfirm={showCompleteConfirm}
         onShowCompleteConfirm={setShowCompleteConfirm}
       />
