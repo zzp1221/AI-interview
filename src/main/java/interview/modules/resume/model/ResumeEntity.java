@@ -72,12 +72,20 @@ public class ResumeEntity {
     // 分析错误信息（失败时记录）
     @Column(length = 500)
     private String analyzeError;
+
+    @Column(length = 36)
+    private String analyzeAttemptId;
+
+    private LocalDateTime analyzeUpdatedAt;
+
+    private Integer analyzeRecoveryCount;
     
     @PrePersist
     protected void onCreate() {
         uploadedAt = LocalDateTime.now();
         lastAccessedAt = LocalDateTime.now();
         accessCount = 1;
+        analyzeUpdatedAt = uploadedAt;
     }
     
     // Getters and Setters
@@ -205,4 +213,5 @@ public class ResumeEntity {
     public void setAnalyzeError(String analyzeError) {
         this.analyzeError = analyzeError;
     }
+
 }

@@ -1,15 +1,10 @@
 package interview.modules.resume;
 
-import interview.common.exception.BusinessException;
-import interview.common.exception.ErrorCode;
 import interview.common.result.Result;
-import interview.modules.resume.model.ResumeEntity;
 import interview.modules.resume.model.ResumeListItemDTO;
 import interview.modules.resume.service.ResumeDeleteService;
 import interview.modules.resume.service.ResumeHistoryService;
-import interview.modules.resume.service.ResumePersistenceService;
 import interview.modules.resume.service.ResumeUploadService;
-import interview.modules.resume.listener.AnalyzeStreamProducer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ContentDisposition;
@@ -36,8 +31,6 @@ public class ResumeController {
     private final ResumeUploadService resumeUploadService;
     private final ResumeHistoryService resumeHistoryService;
     private final ResumeDeleteService resumeDeleteService;
-    private final ResumePersistenceService resumePersistenceService;
-    private final AnalyzeStreamProducer analyzeStreamProducer;
 
     @PostMapping(value = "/api/resumes/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<Map<String, Object>> uploadAndAnalyze(
@@ -48,6 +41,14 @@ public class ResumeController {
             return Result.success("检测到相同简历，返回历史分析结果", result);
         }
         return Result.success(result);
+    }
+
+    @GetMapping("/api/resumes/health")
+    public Result<Map<String, String>> health() {
+        return Result.success(Map.of(
+                "status", "ok",
+                "service", "resume"
+        ));
     }
 
     @GetMapping("/api/resumes")
@@ -89,9 +90,7 @@ public class ResumeController {
 
     @PostMapping("/api/resumes/{id}/reanalyze")
     public Result<Void> reanalyze(@PathVariable Long id) {
-        ResumeEntity resume = resumePersistenceService.findById(id)
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESUME_NOT_FOUND));
-        analyzeStreamProducer.sendAnalyzeTask(resume.getId(), resume.getResumeText());
+        resumeUploadService.reanalyze(id);
         return Result.success();
     }
 

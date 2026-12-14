@@ -4,6 +4,7 @@ import interview.common.config.AppConfigProperties;
 import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
 import interview.common.model.AsyncTaskStatus;
+import interview.common.security.CurrentUserProvider;
 import interview.infrastructure.file.FileStorageService;
 import interview.infrastructure.file.FileValidationService;
 import interview.modules.interview.model.ResumeAnalysisResponse;
@@ -13,9 +14,9 @@ import interview.modules.resume.repository.ResumeRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
 
@@ -32,6 +33,7 @@ public class ResumeUploadService {
     private final FileValidationService fileValidationService;
     private final AnalyzeStreamProducer analyzeStreamProducer;
     private final ResumeRepository resumeRepository;
+    private final CurrentUserProvider currentUserProvider;
 
     private static final long MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 
@@ -41,7 +43,7 @@ public class ResumeUploadService {
      * @param file 简历文件
      * @return 上传结果（分析将异步进行）
      */
-    public Map<String, Object> uploadAndAnalyze(org.springframework.web.multipart.MultipartFile file) {
+    public Map<String, Object> uploadAndAnalyze(MultipartFile file) {
         // 1. 验证文件
         fileValidationService.validateFile(file, MAX_FILE_SIZE, "简历");
 
@@ -70,26 +72,37 @@ public class ResumeUploadService {
         log.info("简历已存储到RustFS: {}", fileKey);
 
         // 6. 保存简历到数据库（状态为 PENDING）
-        ResumeEntity savedResume = persistenceService.saveResume(file, resumeText, fileKey, fileUrl);
+        ResumeEntity savedResume;
+        try {
+            savedResume = persistenceService.saveResume(file, resumeText, fileKey, fileUrl);
+        } catch (RuntimeException saveError) {
+            try {
+                storageService.deleteResume(fileKey);
+            } catch (RuntimeException cleanupError) {
+                log.warn("清理未入库的简历文件失败: fileKey={}", fileKey, cleanupError);
+            }
+            throw saveError;
+        }
 
         // 7. 发送分析任务到 Redis Stream（异步处理）
-        analyzeStreamProducer.sendAnalyzeTask(savedResume.getId(), resumeText);
-
-        log.info("简历上传完成，分析任务已入队: {}, resumeId={}", fileName, savedResume.getId());
+        boolean enqueueAccepted = analyzeStreamProducer.sendAnalyzeTask(savedResume.getId());
+        log.info("简历上传完成: {}, resumeId={}, enqueueAccepted={}", fileName, savedResume.getId(), enqueueAccepted);
 
         // 8. 返回结果（状态为 PENDING，前端可轮询获取最新状态）
         return Map.of(
                 "resume", Map.of(
                         "id", savedResume.getId(),
                         "filename", savedResume.getOriginalFilename(),
-                        "analyzeStatus", AsyncTaskStatus.PENDING.name()
+                        "analyzeStatus", enqueueAccepted ? AsyncTaskStatus.PENDING.name() : AsyncTaskStatus.FAILED.name()
                 ),
                 "storage", Map.of(
                         "fileKey", fileKey,
                         "fileUrl", fileUrl,
                         "resumeId", savedResume.getId()
                 ),
-                "duplicate", false
+                "duplicate", false,
+                "enqueueAccepted", enqueueAccepted,
+                "message", enqueueAccepted ? "" : "简历已保存，但分析任务投递失败，请稍后重试"
         );
     }
 
@@ -138,38 +151,16 @@ public class ResumeUploadService {
         ));
     }
 
-    /**
-     * 重新分析简历（手动重试）
-     * 从数据库获取简历文本并发送分析任务
-     *
-     * @param resumeId 简历ID
-     */
-    @Transactional
     public void reanalyze(Long resumeId) {
-        ResumeEntity resume = resumeRepository.findById(resumeId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESUME_NOT_FOUND, "简历不存在"));
-
-        log.info("开始重新分析简历: resumeId={}, filename={}", resumeId, resume.getOriginalFilename());
-
-        String resumeText = resume.getResumeText();
-        if (resumeText == null || resumeText.trim().isEmpty()) {
-            // 如果没有缓存的文本，尝试重新解析
-            resumeText = parseService.downloadAndParseContent(resume.getStorageKey(), resume.getOriginalFilename());
-            if (resumeText == null || resumeText.trim().isEmpty()) {
-                throw new BusinessException(ErrorCode.RESUME_PARSE_FAILED, "无法获取简历文本内容");
-            }
-            // 更新缓存的文本
-            resume.setResumeText(resumeText);
+        Long userId = currentUserProvider.getRequiredUserId();
+        if (resumeRepository.prepareReanalysis(resumeId, userId, AsyncTaskStatus.PENDING,
+                AsyncTaskStatus.PROCESSING, LocalDateTime.now()) == 0) {
+            resumeRepository.findByIdAndUserId(resumeId, userId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.RESUME_NOT_FOUND));
+            return;
         }
-
-        // 更新状态为 PENDING
-        resume.setAnalyzeStatus(AsyncTaskStatus.PENDING);
-        resume.setAnalyzeError(null);
-        resumeRepository.save(resume);
-
-        // 发送分析任务到 Stream
-        analyzeStreamProducer.sendAnalyzeTask(resumeId, resumeText);
-
-        log.info("重新分析任务已发送: resumeId={}", resumeId);
+        if (!analyzeStreamProducer.sendAnalyzeTask(resumeId)) {
+            throw new BusinessException(ErrorCode.RESUME_ANALYSIS_FAILED, "分析任务投递失败，请稍后重试");
+        }
     }
 }

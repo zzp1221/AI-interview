@@ -9,6 +9,7 @@ import interview.modules.resume.repository.ResumeRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.Map;
 
 /**
@@ -21,21 +22,19 @@ public class AnalyzeStreamProducer extends AbstractStreamProducer<AnalyzeStreamP
 
     private final ResumeRepository resumeRepository;
 
-    record AnalyzeTaskPayload(Long resumeId, String content) {}
+    record AnalyzeTaskPayload(Long resumeId, int retryCount) {}
 
     public AnalyzeStreamProducer(RedisService redisService, ResumeRepository resumeRepository) {
         super(redisService);
         this.resumeRepository = resumeRepository;
     }
 
-    /**
-     * 发送分析任务到 Redis Stream
-     *
-     * @param resumeId 简历ID
-     * @param content  简历内容
-     */
-    public void sendAnalyzeTask(Long resumeId, String content) {
-        sendTask(new AnalyzeTaskPayload(resumeId, content));
+    public boolean sendAnalyzeTask(Long resumeId) {
+        return sendAnalyzeTask(resumeId, 0);
+    }
+
+    boolean sendAnalyzeTask(Long resumeId, int retryCount) {
+        return trySendTask(new AnalyzeTaskPayload(resumeId, retryCount));
     }
 
     @Override
@@ -52,8 +51,7 @@ public class AnalyzeStreamProducer extends AbstractStreamProducer<AnalyzeStreamP
     protected Map<String, String> buildMessage(AnalyzeTaskPayload payload) {
         return Map.of(
             AsyncTaskStreamConstants.FIELD_RESUME_ID, payload.resumeId().toString(),
-            AsyncTaskStreamConstants.FIELD_CONTENT, payload.content(),
-            AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0"
+            AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(payload.retryCount())
         );
     }
 
@@ -64,19 +62,7 @@ public class AnalyzeStreamProducer extends AbstractStreamProducer<AnalyzeStreamP
 
     @Override
     protected void onSendFailed(AnalyzeTaskPayload payload, String error) {
-        updateAnalyzeStatus(payload.resumeId(), AsyncTaskStatus.FAILED, truncateError(error));
-    }
-
-    /**
-     * 更新分析状态
-     */
-    private void updateAnalyzeStatus(Long resumeId, AsyncTaskStatus status, String error) {
-        resumeRepository.findById(resumeId).ifPresent(resume -> {
-            resume.setAnalyzeStatus(status);
-            if (error != null) {
-                resume.setAnalyzeError(error.length() > 500 ? error.substring(0, 500) : error);
-            }
-            resumeRepository.save(resume);
-        });
+        resumeRepository.failQueuedAnalysis(payload.resumeId(), AsyncTaskStatus.PENDING,
+                AsyncTaskStatus.FAILED, "分析任务投递失败，请稍后重试", LocalDateTime.now());
     }
 }
