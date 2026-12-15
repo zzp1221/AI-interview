@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -49,22 +50,26 @@ public class InterviewScheduleService {
         return InterviewScheduleDTO.from(repository.save(entity));
     }
 
+    @Transactional
+    public InterviewScheduleDTO reschedule(Long userId, Long id, LocalDateTime interviewTime) {
+        InterviewScheduleEntity entity = getByIdOrThrow(userId, id);
+        entity.setInterviewTime(interviewTime);
+        return InterviewScheduleDTO.from(repository.saveAndFlush(entity));
+    }
+
     public List<InterviewScheduleDTO> getAll(Long userId, String status, LocalDateTime start, LocalDateTime end) {
-        List<InterviewScheduleEntity> entities;
-        if (start != null && end != null) {
-            entities = repository.findByUserIdAndInterviewTimeBetweenOrderByInterviewTimeAsc(userId, start, end);
-        } else if (status != null && !status.isBlank()) {
-            InterviewStatus interviewStatus;
+        if (start != null && end != null && end.isBefore(start)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "结束时间不能早于开始时间");
+        }
+        InterviewStatus interviewStatus = null;
+        if (status != null && !status.isBlank()) {
             try {
-                interviewStatus = InterviewStatus.valueOf(status.toUpperCase());
+                interviewStatus = InterviewStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "无效状态: " + status);
             }
-            entities = repository.findByUserIdAndStatusOrderByInterviewTimeAsc(userId, interviewStatus);
-        } else {
-            entities = repository.findByUserIdOrderByInterviewTimeAsc(userId);
         }
-        return entities.stream().map(InterviewScheduleDTO::from).toList();
+        return repository.search(userId, interviewStatus, start, end).stream().map(InterviewScheduleDTO::from).toList();
     }
 
     public InterviewScheduleDTO getById(Long userId, Long id) {

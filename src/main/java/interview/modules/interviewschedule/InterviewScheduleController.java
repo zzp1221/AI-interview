@@ -1,5 +1,6 @@
 package interview.modules.interviewschedule;
 
+import interview.common.annotation.RateLimit;
 import interview.common.result.Result;
 import interview.common.security.CurrentUserProvider;
 import interview.modules.interviewschedule.model.CreateInterviewScheduleRequest;
@@ -7,6 +8,7 @@ import interview.modules.interviewschedule.model.InterviewScheduleDTO;
 import interview.modules.interviewschedule.model.ParseRequest;
 import interview.modules.interviewschedule.model.ParseResponse;
 import interview.modules.interviewschedule.model.UpdateInterviewStatusRequest;
+import interview.modules.interviewschedule.model.UpdateInterviewTimeRequest;
 import interview.modules.interviewschedule.service.InterviewParseService;
 import interview.modules.interviewschedule.service.InterviewScheduleService;
 import jakarta.validation.Valid;
@@ -80,8 +82,19 @@ public class InterviewScheduleController {
         return Result.success(scheduleService.updateStatus(userId, id, request.status()));
     }
 
+    @PatchMapping("/api/interview-schedules/{id}/time")
+    public Result<InterviewScheduleDTO> reschedule(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateInterviewTimeRequest request
+    ) {
+        Long userId = currentUserProvider.getRequiredUserId();
+        return Result.success(scheduleService.reschedule(userId, id, request.interviewTime()));
+    }
+
     @PostMapping("/api/interview-schedules/parse")
+    @RateLimit(dimensions = {RateLimit.Dimension.USER}, count = 10, timeUnit = RateLimit.TimeUnit.MINUTES)
     public Result<ParseResponse> parse(@Valid @RequestBody ParseRequest request) {
+        currentUserProvider.getRequiredUserId();
         return Result.success(parseService.parse(request.rawText(), request.source()));
     }
 }

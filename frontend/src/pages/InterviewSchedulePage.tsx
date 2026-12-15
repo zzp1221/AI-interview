@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import type { DragEvent } from 'react';
 import { interviewScheduleApi } from '../api/interviewSchedule';
 import type {
   CreateInterviewScheduleRequest,
@@ -6,7 +7,7 @@ import type {
   InterviewStatus,
 } from '../types/interviewSchedule';
 import { formatDateTime } from '../utils/date';
-import { CalendarDays, Loader2, Plus, Save, Wand2 } from 'lucide-react';
+import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, List, Loader2, Plus, Save, Trash2, Wand2 } from 'lucide-react';
 
 const EMPTY_FORM: CreateInterviewScheduleRequest = {
   companyName: '',
@@ -26,9 +27,9 @@ const STATUS_OPTIONS: Array<{ value: InterviewStatus; label: string }> = [
   { value: 'RESCHEDULED', label: '已改期' },
 ];
 
-function toInputDateTime(iso?: string): string {
-  if (!iso) return '';
-  const date = new Date(iso);
+function toInputDateTime(value?: string | Date): string {
+  if (!value) return '';
+  const date = typeof value === 'string' ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
   const yyyy = date.getFullYear();
@@ -44,6 +45,60 @@ function toApiDateTime(input: string): string {
   return input.length === 16 ? `${input}:00` : input;
 }
 
+function dateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function startOfWeek(date: Date): Date {
+  const copy = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = copy.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  copy.setDate(copy.getDate() + diff);
+  return copy;
+}
+
+function addDays(date: Date, days: number): Date {
+  const copy = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  copy.setDate(copy.getDate() + days);
+  return copy;
+}
+
+function monthGrid(anchor: Date): Date[] {
+  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const weekStart = startOfWeek(first);
+  return Array.from({ length: 42 }, (_, idx) => addDays(weekStart, idx));
+}
+
+function hoursForTimeline(start = 8, end = 21): number[] {
+  const result: number[] = [];
+  for (let h = start; h <= end; h++) {
+    result.push(h);
+  }
+  return result;
+}
+
+function hourLabel(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
+
+function conflictCountForDay(dayItems: InterviewSchedule[]): number {
+  if (dayItems.length < 2) return 0;
+  let conflicts = 0;
+  for (let i = 0; i < dayItems.length; i++) {
+    const t1 = new Date(dayItems[i].interviewTime).getTime();
+    for (let j = i + 1; j < dayItems.length; j++) {
+      const t2 = new Date(dayItems[j].interviewTime).getTime();
+      if (Math.abs(t1 - t2) <= 60 * 60 * 1000) {
+        conflicts++;
+      }
+    }
+  }
+  return conflicts;
+}
+
 export default function InterviewSchedulePage() {
   const [items, setItems] = useState<InterviewSchedule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,6 +109,11 @@ export default function InterviewSchedulePage() {
   const [form, setForm] = useState<CreateInterviewScheduleRequest>(EMPTY_FORM);
   const [rawText, setRawText] = useState('');
   const [parsing, setParsing] = useState(false);
+  const [parseNotice, setParseNotice] = useState('');
+  const [viewMode, setViewMode] = useState<'list' | 'month' | 'week'>('list');
+  const [anchorDate, setAnchorDate] = useState(() => new Date());
+  const [dragOverDateKey, setDragOverDateKey] = useState<string | null>(null);
+  const [success, setSuccess] = useState('');
 
   const loadSchedules = useCallback(async () => {
     setLoading(true);
@@ -110,6 +170,7 @@ export default function InterviewSchedulePage() {
       } else {
         await interviewScheduleApi.create(payload);
       }
+      setSuccess(editingId ? '日程已更新' : '日程已创建');
       resetForm();
       await loadSchedules();
     } catch (err) {
@@ -123,6 +184,8 @@ export default function InterviewSchedulePage() {
     if (!window.confirm('确认删除该面试日程吗？')) return;
     try {
       await interviewScheduleApi.remove(id);
+      if (editingId === id) resetForm();
+      setSuccess('日程已删除');
       await loadSchedules();
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除失败');
@@ -132,6 +195,7 @@ export default function InterviewSchedulePage() {
   const handleStatusChange = async (id: number, status: InterviewStatus) => {
     try {
       await interviewScheduleApi.updateStatus(id, status);
+      setSuccess('日程状态已更新');
       await loadSchedules();
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新状态失败');
@@ -145,6 +209,7 @@ export default function InterviewSchedulePage() {
     }
     setParsing(true);
     setError('');
+    setParseNotice('');
     try {
       const parsed = await interviewScheduleApi.parse(rawText, 'other');
       if (!parsed.success || !parsed.data) {
@@ -152,9 +217,11 @@ export default function InterviewSchedulePage() {
         return;
       }
       setForm({
+        ...EMPTY_FORM,
         ...parsed.data,
         interviewTime: toInputDateTime(parsed.data.interviewTime),
       });
+      setParseNotice(parsed.log);
     } catch (err) {
       setError(err instanceof Error ? err.message : '解析失败');
     } finally {
@@ -163,6 +230,83 @@ export default function InterviewSchedulePage() {
   };
 
   const title = useMemo(() => (editingId ? '编辑面试日程' : '新建面试日程'), [editingId]);
+  const groupedByDate = useMemo(() => {
+    const map = new Map<string, InterviewSchedule[]>();
+    for (const item of items) {
+      const key = dateKey(new Date(item.interviewTime));
+      const arr = map.get(key) ?? [];
+      arr.push(item);
+      map.set(key, arr);
+    }
+    map.forEach((arr) => arr.sort((a, b) => new Date(a.interviewTime).getTime() - new Date(b.interviewTime).getTime()));
+    return map;
+  }, [items]);
+  const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+
+  const monthDays = useMemo(() => monthGrid(anchorDate), [anchorDate]);
+  const timelineHours = useMemo(() => hoursForTimeline(), []);
+  const weekDays = useMemo(() => {
+    const start = startOfWeek(anchorDate);
+    return Array.from({ length: 7 }, (_, idx) => addDays(start, idx));
+  }, [anchorDate]);
+
+  const goPrev = () => {
+    setAnchorDate((prev) =>
+      viewMode === 'week'
+        ? addDays(prev, -7)
+        : new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
+    );
+  };
+
+  const goNext = () => {
+    setAnchorDate((prev) =>
+      viewMode === 'week'
+        ? addDays(prev, 7)
+        : new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
+    );
+  };
+
+  const calendarTitle = useMemo(() => {
+    if (viewMode === 'week') {
+      const start = weekDays[0];
+      const end = weekDays[6];
+      return `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')} 至 ${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
+    }
+    return `${anchorDate.getFullYear()}年${anchorDate.getMonth() + 1}月`;
+  }, [anchorDate, viewMode, weekDays]);
+
+  const moveScheduleToDate = async (itemId: number, targetDate: Date, targetHour?: number) => {
+    const item = itemById.get(itemId);
+    if (!item || saving) return;
+    const old = new Date(item.interviewTime);
+    if (Number.isNaN(old.getTime())) return;
+    const nextHour = targetHour == null ? old.getHours() : targetHour;
+    const next = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), nextHour, old.getMinutes(), old.getSeconds());
+    if (old.getTime() === next.getTime()) return;
+    setSaving(true);
+    setError('');
+    try {
+      const interviewTime = toInputDateTime(next) + ':' + String(next.getSeconds()).padStart(2, '0');
+      await interviewScheduleApi.reschedule(item.id, interviewTime);
+      if (editingId === item.id) setForm((current) => ({ ...current, interviewTime: toInputDateTime(next) }));
+      setSuccess(`已改期到 ${next.getMonth() + 1}/${next.getDate()} ${String(next.getHours()).padStart(2, '0')}:${String(next.getMinutes()).padStart(2, '0')}`);
+      await loadSchedules();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '拖拽改期失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onDropToDateCell = async (event: DragEvent<HTMLDivElement>, day: Date, targetHour?: number) => {
+    event.preventDefault();
+    const idText = event.dataTransfer.getData('text/plain');
+    setDragOverDateKey(null);
+    if (!idText) return;
+    const id = Number(idText);
+    if (!Number.isFinite(id)) return;
+    await moveScheduleToDate(id, day, targetHour);
+  };
 
   return (
     <div className="space-y-6">
@@ -174,6 +318,38 @@ export default function InterviewSchedulePage() {
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1">统一管理待进行和历史面试安排</p>
         </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setViewMode('list')}
+            className={`px-3 py-2 rounded-lg text-sm border ${
+              viewMode === 'list'
+                ? 'bg-primary-500 text-white border-primary-500'
+                : 'border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1"><List className="w-4 h-4" />列表</span>
+          </button>
+          <button
+            onClick={() => setViewMode('month')}
+            className={`px-3 py-2 rounded-lg text-sm border ${
+              viewMode === 'month'
+                ? 'bg-primary-500 text-white border-primary-500'
+                : 'border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            月视图
+          </button>
+          <button
+            onClick={() => setViewMode('week')}
+            className={`px-3 py-2 rounded-lg text-sm border ${
+              viewMode === 'week'
+                ? 'bg-primary-500 text-white border-primary-500'
+                : 'border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            周视图
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -181,11 +357,22 @@ export default function InterviewSchedulePage() {
           {error}
         </div>
       )}
+      {success && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 px-4 py-3 text-sm dark:bg-emerald-900/20 dark:border-emerald-800 dark:text-emerald-300 flex items-center justify-between">
+          <span className="inline-flex items-center gap-1">
+            <CheckCircle2 className="w-4 h-4" />
+            {success}
+          </span>
+          <button onClick={() => setSuccess('')} className="text-emerald-600/80 hover:text-emerald-700">关闭</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
           <div className="p-4 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
-            <h2 className="font-semibold text-slate-800 dark:text-white">日程列表</h2>
+            <h2 className="font-semibold text-slate-800 dark:text-white">
+              {viewMode === 'list' ? '日程列表' : '日程日历'}
+            </h2>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'ALL' | InterviewStatus)}
@@ -207,6 +394,184 @@ export default function InterviewSchedulePage() {
             </div>
           ) : items.length === 0 ? (
             <div className="py-12 text-center text-slate-500 dark:text-slate-400">暂无日程</div>
+          ) : viewMode === 'month' ? (
+            <div className="p-4">
+              <div className="flex items-center justify-between mb-3">
+                <button onClick={goPrev} className="p-2 rounded-md border border-slate-200 dark:border-slate-600">
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <div className="font-medium text-slate-700 dark:text-slate-200">{calendarTitle}</div>
+                <button onClick={goNext} className="p-2 rounded-md border border-slate-200 dark:border-slate-600">
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-7 gap-2 text-xs text-slate-500 dark:text-slate-400 mb-2">
+                {['一', '二', '三', '四', '五', '六', '日'].map((d) => (
+                  <div key={d} className="text-center">{d}</div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-2">
+                {monthDays.map((day) => {
+                  const key = dateKey(day);
+                  const dayItems = groupedByDate.get(key) ?? [];
+                  const currentMonth = day.getMonth() === anchorDate.getMonth();
+                  const conflicts = conflictCountForDay(dayItems);
+                  return (
+                    <div
+                      key={key}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverDateKey(key);
+                      }}
+                      onDragLeave={() => setDragOverDateKey((v) => (v === key ? null : v))}
+                      onDrop={(e) => {
+                        void onDropToDateCell(e, day);
+                      }}
+                      className={`min-h-24 rounded-lg border p-2 ${
+                        currentMonth
+                          ? 'border-slate-200 dark:border-slate-700'
+                          : 'border-slate-100 dark:border-slate-800 opacity-60'
+                      } ${dragOverDateKey === key ? 'ring-2 ring-primary-400' : ''}`}
+                    >
+                      <div className="text-xs mb-1 text-slate-500 dark:text-slate-400">{day.getDate()}</div>
+                      {conflicts > 0 && (
+                        <div className="mb-1 text-[10px] px-1.5 py-0.5 inline-block rounded bg-amber-100 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300">
+                          {conflicts} 处时间冲突
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        {dayItems.slice(0, 3).map((it) => (
+                          <button
+                            key={it.id}
+                            draggable
+                            onDragStart={(e) => e.dataTransfer.setData('text/plain', String(it.id))}
+                            onClick={() => handleEdit(it)}
+                            className="w-full text-left px-1.5 py-1 rounded bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300 text-[11px] truncate"
+                            title={`${it.companyName} - ${it.position}`}
+                          >
+                            {it.companyName} / {it.position}
+                          </button>
+                        ))}
+                        {dayItems.length > 3 && (
+                          <div className="text-[11px] text-slate-400">+{dayItems.length - 3} 条</div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : viewMode === 'week' ? (
+            <div className="p-4">
+              <div className="flex items-center justify-between mb-3">
+                <button onClick={goPrev} className="p-2 rounded-md border border-slate-200 dark:border-slate-600">
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <div className="font-medium text-slate-700 dark:text-slate-200">{calendarTitle}</div>
+                <button onClick={goNext} className="p-2 rounded-md border border-slate-200 dark:border-slate-600">
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-7 gap-2">
+                {weekDays.map((day) => {
+                  const key = dateKey(day);
+                  const dayItems = groupedByDate.get(key) ?? [];
+                  const conflicts = conflictCountForDay(dayItems);
+                  return (
+                    <div
+                      key={key}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverDateKey(key);
+                      }}
+                      onDragLeave={() => setDragOverDateKey((v) => (v === key ? null : v))}
+                      onDrop={(e) => {
+                        void onDropToDateCell(e, day);
+                      }}
+                      className={`rounded-lg border border-slate-200 dark:border-slate-700 p-2 min-h-32 ${
+                        dragOverDateKey === key ? 'ring-2 ring-primary-400' : ''
+                      }`}
+                    >
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mb-2">
+                        {day.getMonth() + 1}/{day.getDate()}
+                      </div>
+                      {conflicts > 0 && (
+                        <div className="mb-2 text-[10px] px-1.5 py-0.5 inline-block rounded bg-amber-100 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300">
+                          {conflicts} 处冲突
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        {dayItems.length === 0 && (
+                          <div className="text-[11px] text-slate-400">无安排</div>
+                        )}
+                        {dayItems.map((it) => (
+                          <button
+                            key={it.id}
+                            draggable
+                            onDragStart={(e) => e.dataTransfer.setData('text/plain', String(it.id))}
+                            onClick={() => handleEdit(it)}
+                            className="w-full text-left px-1.5 py-1 rounded bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300 text-[11px]"
+                          >
+                            <div className="truncate">{it.companyName}</div>
+                            <div className="truncate opacity-80">{new Date(it.interviewTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-3">
+                <div className="text-xs text-slate-500 dark:text-slate-400 mb-2">周视图时间轴（可拖拽到指定小时）</div>
+                <div className="grid gap-2" style={{ gridTemplateColumns: `64px repeat(${weekDays.length}, minmax(0, 1fr))` }}>
+                  <div />
+                  {weekDays.map((day) => (
+                    <div key={`head-${dateKey(day)}`} className="text-[11px] text-center text-slate-500 dark:text-slate-400">
+                      {day.getMonth() + 1}/{day.getDate()}
+                    </div>
+                  ))}
+                  {timelineHours.map((hour) => (
+                    <Fragment key={`row-${hour}`}>
+                      <div key={`label-${hour}`} className="text-[11px] text-slate-400 pt-1">
+                        {hourLabel(hour)}
+                      </div>
+                      {weekDays.map((day) => {
+                        const key = `${dateKey(day)}-${hour}`;
+                        const hits = (groupedByDate.get(dateKey(day)) ?? []).filter((it) => new Date(it.interviewTime).getHours() === hour);
+                        return (
+                          <div
+                            key={key}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setDragOverDateKey(key);
+                            }}
+                            onDragLeave={() => setDragOverDateKey((v) => (v === key ? null : v))}
+                            onDrop={(e) => {
+                              void onDropToDateCell(e, day, hour);
+                            }}
+                            className={`min-h-8 border border-slate-100 dark:border-slate-700 rounded p-0.5 ${
+                              dragOverDateKey === key ? 'ring-2 ring-primary-400' : ''
+                            }`}
+                          >
+                            {hits.map((it) => (
+                              <button
+                                key={it.id}
+                                draggable
+                                onDragStart={(e) => e.dataTransfer.setData('text/plain', String(it.id))}
+                                onClick={() => handleEdit(it)}
+                                className="w-full text-left px-1 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 text-[10px] truncate"
+                              >
+                                {it.companyName}
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })}
+                    </Fragment>
+                  ))}
+                </div>
+              </div>
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -266,8 +631,12 @@ export default function InterviewSchedulePage() {
             <h2 className="font-semibold text-slate-800 dark:text-white mb-3">从邀约文本解析</h2>
             <textarea
               value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
+              onChange={(e) => {
+                setRawText(e.target.value);
+                setParseNotice('');
+              }}
               rows={5}
+              maxLength={12000}
               placeholder="粘贴邮件/IM 邀约文本"
               className="w-full p-3 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
             />
@@ -279,6 +648,7 @@ export default function InterviewSchedulePage() {
               {parsing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
               解析填充表单
             </button>
+            {parseNotice && <p role="status" className="mt-2 text-sm text-slate-500 dark:text-slate-400">{parseNotice}</p>}
           </div>
 
           <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-4">
@@ -317,6 +687,26 @@ export default function InterviewSchedulePage() {
                 placeholder="会议链接（可选）"
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
               />
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
+                  <span>面试轮次</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={form.roundNumber ?? ''}
+                    onChange={(e) => setForm({ ...form, roundNumber: e.target.valueAsNumber || undefined })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
+                  />
+                </label>
+                <label className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
+                  <span>面试官</span>
+                  <input
+                    value={form.interviewer ?? ''}
+                    onChange={(e) => setForm({ ...form, interviewer: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
+                  />
+                </label>
+              </div>
               <textarea
                 value={form.notes ?? ''}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
@@ -335,12 +725,24 @@ export default function InterviewSchedulePage() {
                 {editingId ? '保存修改' : '新增日程'}
               </button>
               {editingId && (
-                <button
-                  onClick={resetForm}
-                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"
-                >
-                  取消
-                </button>
+                <>
+                  <button
+                    onClick={resetForm}
+                    disabled={saving}
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"
+                  >
+                    取消
+                  </button>
+                  <button
+                    onClick={() => handleDelete(editingId)}
+                    disabled={saving}
+                    aria-label="删除当前日程"
+                    title="删除当前日程"
+                    className="px-3 py-2 rounded-lg border border-red-200 text-red-600 dark:border-red-700 dark:text-red-300"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </>
               )}
             </div>
           </div>

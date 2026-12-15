@@ -23,6 +23,10 @@ export const interviewScheduleApi = {
     return request.put<InterviewSchedule>(`/api/interview-schedules/${id}`, payload);
   },
 
+  async reschedule(id: number, interviewTime: string): Promise<InterviewSchedule> {
+    return request.patch<InterviewSchedule>(`/api/interview-schedules/${id}/time`, { interviewTime });
+  },
+
   async remove(id: number): Promise<void> {
     return request.delete<void>(`/api/interview-schedules/${id}`);
   },
