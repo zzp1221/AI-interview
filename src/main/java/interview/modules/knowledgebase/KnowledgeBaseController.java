@@ -96,8 +96,8 @@ public class KnowledgeBaseController {
     @RateLimit(dimensions = {RateLimit.Dimension.GLOBAL, RateLimit.Dimension.IP}, count = 5)
     public Flux<String> queryKnowledgeBaseStream(@Valid @RequestBody QueryRequest request) {
         Long userId = currentUserProvider.getRequiredUserId();
-        log.debug("收到知识库流式查询请求: kbIds={}, question={}, 线程: {} (虚拟线程: {})",
-                request.knowledgeBaseIds(), request.question(), Thread.currentThread(), Thread.currentThread().isVirtual());
+        log.debug("收到知识库流式查询请求: kbIds={}, questionLength={}",
+                request.knowledgeBaseIds(), request.question().length());
         return queryService.answerQuestionStream(userId, request.knowledgeBaseIds(), request.question());
     }
 

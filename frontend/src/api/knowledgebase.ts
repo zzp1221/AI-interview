@@ -38,6 +38,7 @@ export interface UploadKnowledgeBaseResponse {
     category: string;
     fileSize: number;
     contentLength: number;
+    vectorStatus: VectorStatus;
   };
   storage: {
     fileKey: string;
@@ -189,7 +190,7 @@ export const knowledgeBaseApi = {
     onError: (error: Error) => void
   ): Promise<void> {
     try {
-      const response = await fetch(`/api/knowledgebase/query/stream`, {
+      const response = await fetch('/api/knowledgebase/query/stream', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

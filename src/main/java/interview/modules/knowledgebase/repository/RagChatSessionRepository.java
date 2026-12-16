@@ -2,7 +2,9 @@ package interview.modules.knowledgebase.repository;
 
 import interview.modules.knowledgebase.model.RagChatSessionEntity;
 import interview.modules.knowledgebase.model.RagChatSessionEntity.SessionStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -62,6 +64,10 @@ public interface RagChatSessionRepository extends JpaRepository<RagChatSessionEn
 
     @Query("SELECT s FROM RagChatSessionEntity s LEFT JOIN FETCH s.knowledgeBases WHERE s.id = :id AND s.userId = :userId")
     Optional<RagChatSessionEntity> findByIdAndUserIdWithKnowledgeBases(@Param("id") Long id, @Param("userId") Long userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM RagChatSessionEntity s WHERE s.id = :id AND s.userId = :userId")
+    Optional<RagChatSessionEntity> findOwnedSessionForUpdate(@Param("id") Long id, @Param("userId") Long userId);
 
     boolean existsByIdAndUserId(Long id, Long userId);
 }

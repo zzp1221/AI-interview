@@ -79,9 +79,14 @@ app:
     # 重试时是否将上次错误原因注入提示词，帮助模型定向修复输出
     structured-include-last-error: ${APP_AI_STRUCTURED_INCLUDE_LAST_ERROR:true}
     rag:
+      prompt:
+        system: ${APP_AI_RAG_PROMPT_SYSTEM:classpath:prompts/knowledgebase-query-system.st}
+        user: ${APP_AI_RAG_PROMPT_USER:classpath:prompts/knowledgebase-query-user.st}
+        rewrite: ${APP_AI_RAG_PROMPT_REWRITE:classpath:prompts/knowledgebase-query-rewrite.st}
       rewrite:
         enabled: ${APP_AI_RAG_REWRITE_ENABLED:true}
       search:
+        merge-original-query: ${APP_AI_RAG_SEARCH_MERGE_ORIGINAL_QUERY:false}
         short-query-length: ${APP_AI_RAG_SHORT_QUERY_LENGTH:4}
         topk-short: ${APP_AI_RAG_TOPK_SHORT:20}
         topk-medium: ${APP_AI_RAG_TOPK_MEDIUM:12}

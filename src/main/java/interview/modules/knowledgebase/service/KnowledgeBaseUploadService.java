@@ -11,6 +11,7 @@ import interview.modules.knowledgebase.model.VectorStatus;
 import interview.modules.knowledgebase.repository.KnowledgeBaseRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -74,20 +75,27 @@ public class KnowledgeBaseUploadService {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "无法从文件中提取文本内容，请确保文件格式正确");
         }
 
-        // 5. 保存文件到RustFS
         String fileKey = storageService.uploadKnowledgeBase(file);
         String fileUrl = storageService.getFileUrl(fileKey);
         log.info("知识库已存储到RustFS: {}", fileKey);
 
-        // 6. 保存知识库元数据到数据库（状态为 PENDING）
-        KnowledgeBaseEntity savedKb = persistenceService.saveKnowledgeBase(file, name, category, fileKey, fileUrl, fileHash, userId);
+        KnowledgeBaseEntity savedKb;
+        try {
+            savedKb = persistenceService.saveKnowledgeBase(file, name, category, fileKey, fileUrl, fileHash, userId);
+        } catch (RuntimeException error) {
+            compensateOrphanFile(fileKey);
+            if (error instanceof DataIntegrityViolationException) {
+                Optional<KnowledgeBaseEntity> duplicate = knowledgeBaseRepository.findByUserIdAndFileHash(userId, fileHash);
+                if (duplicate.isPresent()) {
+                    return persistenceService.handleDuplicateKnowledgeBase(duplicate.get());
+                }
+            }
+            throw error;
+        }
 
-        // 7. 发送向量化任务到 Redis Stream（异步处理）
-        vectorizeStreamProducer.sendVectorizeTask(savedKb.getId(), content);
+        boolean queued = vectorizeStreamProducer.sendVectorizeTask(savedKb.getId());
+        log.info("知识库上传完成: kbId={}, vectorTaskQueued={}", savedKb.getId(), queued);
 
-        log.info("知识库上传完成，向量化任务已入队: {}, kbId={}", fileName, savedKb.getId());
-
-        // 8. 返回结果（状态为 PENDING，前端可轮询获取最新状态）
         return Map.of(
                 "knowledgeBase", Map.of(
                         "id", savedKb.getId(),
@@ -95,7 +103,7 @@ public class KnowledgeBaseUploadService {
                         "category", savedKb.getCategory() != null ? savedKb.getCategory() : "",
                         "fileSize", savedKb.getFileSize(),
                         "contentLength", content.length(),
-                        "vectorStatus", VectorStatus.PENDING.name()
+                        "vectorStatus", queued ? VectorStatus.PENDING.name() : VectorStatus.FAILED.name()
                 ),
                 "storage", Map.of(
                         "fileKey", fileKey,
@@ -103,6 +111,14 @@ public class KnowledgeBaseUploadService {
                 ),
                 "duplicate", false
         );
+    }
+
+    private void compensateOrphanFile(String fileKey) {
+        try {
+            storageService.deleteKnowledgeBase(fileKey);
+        } catch (RuntimeException error) {
+            log.error("数据库保存失败后清理知识库原文件失败: fileKey={}, errorType={}", fileKey, error.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -120,28 +136,15 @@ public class KnowledgeBaseUploadService {
 
     /**
      * 重新向量化知识库（手动重试）
-     * 从 RustFS 重新下载文件并发送向量化任务
+     * 向 Redis 投递知识库 ID，由消费者从对象存储读取原文件。
      *
      * @param kbId 知识库ID
      */
     public void revectorize(Long userId, Long kbId) {
-        KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdAndUserId(kbId, userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在"));
-
-        log.info("开始重新向量化知识库: kbId={}, name={}", kbId, kb.getName());
-
-        // 1. 下载文件并解析内容
-        String content = parseService.downloadAndParseContent(kb.getStorageKey(), kb.getOriginalFilename());
-        if (content == null || content.trim().isEmpty()) {
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "无法从文件中提取文本内容");
-        }
-
-        // 2. 更新状态为 PENDING（通过单独的 Service 保证事务生效）
         persistenceService.updateVectorStatusToPending(userId, kbId);
-
-        // 3. 发送向量化任务到 Stream
-        vectorizeStreamProducer.sendVectorizeTask(kbId, content);
-
+        if (!vectorizeStreamProducer.sendVectorizeTask(kbId)) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED, "任务投递失败，请稍后重试");
+        }
         log.info("重新向量化任务已发送: kbId={}", kbId);
     }
 }

@@ -1,8 +1,10 @@
 package interview.modules.knowledgebase;
 
+import interview.common.exception.BusinessException;
 import interview.common.result.Result;
 import interview.common.security.CurrentUserProvider;
 import interview.modules.knowledgebase.model.RagChatDTO.*;
+import interview.modules.knowledgebase.model.KnowledgeBaseStreamEvent;
 import interview.modules.knowledgebase.service.RagChatSessionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -11,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 
@@ -108,38 +111,38 @@ public class RagChatController {
      */
     @PostMapping(value = "/api/rag-chat/sessions/{sessionId}/messages/stream",
                  produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<String>> sendMessageStream(
+    public Flux<ServerSentEvent<KnowledgeBaseStreamEvent>> sendMessageStream(
             @PathVariable Long sessionId,
             @Valid @RequestBody SendMessageRequest request) {
         Long userId = currentUserProvider.getRequiredUserId();
 
-        log.info("收到 RAG 聊天流式请求: sessionId={}, question={}, 线程: {} (虚拟线程: {})",
-            sessionId, request.question(), Thread.currentThread(), Thread.currentThread().isVirtual());
+        log.info("收到 RAG 聊天流式请求: sessionId={}, questionLength={}", sessionId, request.question().length());
 
-        // 1. 准备消息（保存用户消息，创建 AI 消息占位）
-        Long messageId = sessionService.prepareStreamMessage(userId, sessionId, request.question());
+        var prepared = sessionService.prepareStreamMessage(userId, sessionId, request.question());
+        StringBuffer fullContent = new StringBuffer();
 
-        // 2. 获取流式响应
-        StringBuilder fullContent = new StringBuilder();
+        return Flux.defer(() -> sessionService.getStreamAnswer(userId, prepared, request.question()))
+                .doOnNext(fullContent::append)
+                .map(KnowledgeBaseStreamEvent::chunk)
+                .concatWith(Mono.fromSupplier(() -> {
+                    sessionService.completeStreamMessage(userId, prepared.id(), fullContent.toString());
+                    return KnowledgeBaseStreamEvent.done();
+                }))
+                .onErrorResume(error -> {
+                    String message = error instanceof BusinessException ? error.getMessage() : "回答生成失败，请稍后重试";
+                    persistInterruptedAnswer(userId, prepared.id(), fullContent, "【错误】" + message);
+                    log.warn("RAG 聊天流式错误: sessionId={}, errorType={}", sessionId, error.getClass().getSimpleName());
+                    return Mono.just(KnowledgeBaseStreamEvent.error(message));
+                })
+                .doOnCancel(() -> persistInterruptedAnswer(userId, prepared.id(), fullContent, "【已中断】回答生成已取消"));
+    }
 
-        return sessionService.getStreamAnswer(userId, sessionId, request.question())
-            .doOnNext(fullContent::append)
-            // 使用 ServerSentEvent 包装，转义换行符避免破坏 SSE 格式
-            .map(chunk -> ServerSentEvent.<String>builder()
-                .data(chunk.replace("\n", "\\n").replace("\r", "\\r"))
-                .build())
-            .doOnComplete(() -> {
-                // 3. 流式完成后更新消息内容
-                sessionService.completeStreamMessage(userId, messageId, fullContent.toString());
-                log.info("RAG 聊天流式完成: sessionId={}, messageId={}", sessionId, messageId);
-            })
-            .doOnError(e -> {
-                // 错误时也保存已接收的内容
-                String content = !fullContent.isEmpty()
-                    ? fullContent.toString()
-                    : "【错误】回答生成失败：" + e.getMessage();
-                sessionService.completeStreamMessage(userId, messageId, content);
-                log.error("RAG 聊天流式错误: sessionId={}", sessionId, e);
-            });
+    private void persistInterruptedAnswer(Long userId, Long messageId, StringBuffer fullContent, String fallback) {
+        String partialContent = fullContent.toString();
+        try {
+            sessionService.completeStreamMessage(userId, messageId, partialContent.isEmpty() ? fallback : partialContent);
+        } catch (RuntimeException error) {
+            log.warn("RAG 聊天流式收尾失败: messageId={}, errorType={}", messageId, error.getClass().getSimpleName());
+        }
     }
 }

@@ -9,6 +9,7 @@ import interview.modules.knowledgebase.model.VectorStatus;
 import interview.modules.knowledgebase.repository.KnowledgeBaseRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -43,7 +44,9 @@ public class KnowledgeBasePersistenceService {
                         "id", kb.getId(),
                         "name", kb.getName(),
                         "fileSize", kb.getFileSize(),
-                        "contentLength", 0  // 不再存储content，所以长度为0
+                        "contentLength", 0,
+                        "category", kb.getCategory() == null ? "" : kb.getCategory(),
+                        "vectorStatus", kb.getVectorStatus() == null ? VectorStatus.PENDING.name() : kb.getVectorStatus().name()
                 ),
                 "storage", Map.of(
                         "fileKey", kb.getStorageKey() != null ? kb.getStorageKey() : "",
@@ -74,6 +77,8 @@ public class KnowledgeBasePersistenceService {
             KnowledgeBaseEntity saved = knowledgeBaseRepository.save(kb);
             log.info("知识库已保存: id={}, name={}, category={}, hash={}", saved.getId(), saved.getName(), saved.getCategory(), fileHash);
             return saved;
+        } catch (DataIntegrityViolationException e) {
+            throw e;
         } catch (Exception e) {
             log.error("保存知识库失败: {}", e.getMessage(), e);
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "保存知识库失败");
@@ -85,9 +90,15 @@ public class KnowledgeBasePersistenceService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void updateVectorStatusToPending(Long userId, Long kbId) {
-        KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdAndUserId(kbId, userId)
+        KnowledgeBaseEntity kb = knowledgeBaseRepository.findOwnedForDeletion(kbId, userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在"));
 
+        if (kb.getVectorStatus() == VectorStatus.PROCESSING) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "知识库正在向量化，请等待当前任务完成");
+        }
+        if (kb.getStorageKey() == null || kb.getStorageKey().isBlank()) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED, "知识库原文件不可用");
+        }
         kb.setVectorStatus(VectorStatus.PENDING);
         kb.setVectorError(null);
         knowledgeBaseRepository.save(kb);
