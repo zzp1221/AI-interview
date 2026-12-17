@@ -5,6 +5,7 @@ import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
 import interview.modules.interviewschedule.model.CreateInterviewScheduleRequest;
 import interview.modules.interviewschedule.model.ParseResponse;
+import interview.modules.llmprovider.service.UserLlmChatClientRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.core.io.ClassPathResource;
@@ -51,7 +52,7 @@ class InterviewParseServiceTest {
         when(invoker.invoke(eq(chatClient), any(), eq(invitation), any(), eq(ErrorCode.AI_SERVICE_ERROR),
                 any(), any(), any())).thenReturn(expected);
 
-        ParseResponse response = parser().parse(invitation, null);
+        ParseResponse response = parser().parse(invitation, null, 42L);
 
         assertThat(response.success()).isTrue();
         assertThat(response.parseMethod()).isEqualTo("ai");
@@ -71,8 +72,9 @@ class InterviewParseServiceTest {
     }
 
     private InterviewParseService parser() throws Exception {
-        ChatClient.Builder builder = mock(ChatClient.Builder.class);
-        when(builder.build()).thenReturn(chatClient);
-        return new InterviewParseService(builder, invoker, new ClassPathResource("prompts/schedule-invitation-system.st"));
+        UserLlmChatClientRegistry registry = mock(UserLlmChatClientRegistry.class);
+        when(registry.getDefaultChatClient(null)).thenReturn(chatClient);
+        when(registry.getDefaultChatClient(42L)).thenReturn(chatClient);
+        return new InterviewParseService(registry, invoker, new ClassPathResource("prompts/schedule-invitation-system.st"));
     }
 }

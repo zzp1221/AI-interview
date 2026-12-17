@@ -3,6 +3,7 @@ package interview.modules.resume.service;
 import interview.common.ai.StructuredOutputInvoker;
 import interview.common.config.ResumeAnalysisProperties;
 import interview.common.exception.ErrorCode;
+import interview.modules.llmprovider.service.UserLlmChatClientRegistry;
 import interview.modules.interview.model.ResumeAnalysisResponse;
 import interview.modules.interview.model.ResumeAnalysisResponse.ScoreDetail;
 import interview.modules.interview.model.ResumeAnalysisResponse.Suggestion;
@@ -28,7 +29,7 @@ public class ResumeGradingService {
 
     private static final Logger log = LoggerFactory.getLogger(ResumeGradingService.class);
 
-    private final ChatClient chatClient;
+    private final UserLlmChatClientRegistry llmChatClientRegistry;
     private final PromptTemplate systemPromptTemplate;
     private final PromptTemplate userPromptTemplate;
     private final BeanOutputConverter<ResumeAnalysisResponseDTO> outputConverter;
@@ -59,11 +60,11 @@ public class ResumeGradingService {
     ) {}
 
     public ResumeGradingService(
-            ChatClient.Builder chatClientBuilder,
+            UserLlmChatClientRegistry llmChatClientRegistry,
             StructuredOutputInvoker structuredOutputInvoker,
             ResumeAnalysisProperties resumeAnalysisProperties,
             ResourceLoader resourceLoader) throws IOException {
-        this.chatClient = chatClientBuilder.build();
+        this.llmChatClientRegistry = llmChatClientRegistry;
         this.structuredOutputInvoker = structuredOutputInvoker;
         this.systemPromptTemplate = new PromptTemplate(
                 resourceLoader.getResource(resumeAnalysisProperties.getPrompt().getSystem())
@@ -82,11 +83,12 @@ public class ResumeGradingService {
      * @param resumeText 简历文本内容
      * @return 分析结果
      */
-    public ResumeAnalysisResponse analyzeResume(String resumeText) {
+    public ResumeAnalysisResponse analyzeResume(String resumeText, Long userId) {
         log.info("开始分析简历，文本长度: {} 字符", resumeText.length());
 
         String systemPrompt = systemPromptTemplate.render() + "\n\n" + outputConverter.getFormat();
         String userPrompt = userPromptTemplate.render(Map.of("resumeText", resumeText));
+        ChatClient chatClient = llmChatClientRegistry.getDefaultChatClient(userId);
         ResumeAnalysisResponseDTO dto = structuredOutputInvoker.invoke(
                 chatClient, systemPrompt, userPrompt, outputConverter,
                 ErrorCode.RESUME_ANALYSIS_FAILED, "简历分析失败：", "简历分析", log

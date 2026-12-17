@@ -3,6 +3,8 @@ package interview.modules.interview.skill;
 import interview.common.ai.StructuredOutputInvoker;
 import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
+import interview.common.security.CurrentUserProvider;
+import interview.modules.llmprovider.service.UserLlmChatClientRegistry;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.converter.BeanOutputConverter;
@@ -35,7 +37,8 @@ public class InterviewSkillService {
     private static final String SHARED_PATH = "classpath:skills/shared/*.md";
     private static final String PRESET_META_PATH = "classpath:skills/presets/*/skill.meta.yml";
 
-    private final ChatClient chatClient;
+    private final UserLlmChatClientRegistry llmChatClientRegistry;
+    private final CurrentUserProvider currentUserProvider;
     private final StructuredOutputInvoker structuredOutputInvoker;
     private final PromptTemplate jdParsePromptTemplate;
     private final BeanOutputConverter<CategoryListDTO> outputConverter;
@@ -44,13 +47,15 @@ public class InterviewSkillService {
     private final String referenceFileList;
 
     public InterviewSkillService(
-            ChatClient.Builder chatClientBuilder,
+            UserLlmChatClientRegistry llmChatClientRegistry,
             StructuredOutputInvoker structuredOutputInvoker,
+            CurrentUserProvider currentUserProvider,
             ObjectMapper objectMapper,
             @Value("classpath:prompts/jd-parse-system.st") Resource jdParsePrompt
     ) throws IOException {
-        this.chatClient = chatClientBuilder.build();
+        this.llmChatClientRegistry = llmChatClientRegistry;
         this.structuredOutputInvoker = structuredOutputInvoker;
+        this.currentUserProvider = currentUserProvider;
         this.jdParsePromptTemplate = new PromptTemplate(jdParsePrompt.getContentAsString(StandardCharsets.UTF_8));
         this.outputConverter = new BeanOutputConverter<>(CategoryListDTO.class);
         this.presetSkills = loadPresetSkills(objectMapper);
@@ -82,6 +87,7 @@ public class InterviewSkillService {
                 "referenceFileList", referenceFileList
         )) + "\n\n" + outputConverter.getFormat();
         String userPrompt = "职位描述：\n" + jdText;
+        ChatClient chatClient = llmChatClientRegistry.getDefaultChatClient(currentUserProvider.getRequiredUserId());
 
         try {
             CategoryListDTO dto = structuredOutputInvoker.invoke(

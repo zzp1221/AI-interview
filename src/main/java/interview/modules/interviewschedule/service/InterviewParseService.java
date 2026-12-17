@@ -5,6 +5,7 @@ import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
 import interview.modules.interviewschedule.model.CreateInterviewScheduleRequest;
 import interview.modules.interviewschedule.model.ParseResponse;
+import interview.modules.llmprovider.service.UserLlmChatClientRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.converter.BeanOutputConverter;
@@ -37,20 +38,24 @@ public class InterviewParseService {
     private static final Pattern ROUND_PATTERN = Pattern.compile("(?:轮次[：:]\\h*|第\\h*(?=\\d{1,2}\\h*轮))([1-9]\\d?)(?!\\d)");
     private static final Pattern INTERVIEWER_PATTERN = labelPattern("面试官");
 
-    private final ChatClient chatClient;
+    private final UserLlmChatClientRegistry llmChatClientRegistry;
     private final StructuredOutputInvoker structuredOutputInvoker;
     private final BeanOutputConverter<CreateInterviewScheduleRequest> outputConverter;
     private final String systemPrompt;
 
-    public InterviewParseService(ChatClient.Builder chatClientBuilder, StructuredOutputInvoker structuredOutputInvoker,
+    public InterviewParseService(UserLlmChatClientRegistry llmChatClientRegistry, StructuredOutputInvoker structuredOutputInvoker,
                                  @Value("classpath:prompts/schedule-invitation-system.st") Resource prompt) throws IOException {
-        this.chatClient = chatClientBuilder.build();
+        this.llmChatClientRegistry = llmChatClientRegistry;
         this.structuredOutputInvoker = structuredOutputInvoker;
         this.outputConverter = new BeanOutputConverter<>(CreateInterviewScheduleRequest.class);
         this.systemPrompt = prompt.getContentAsString(StandardCharsets.UTF_8) + "\n\n" + outputConverter.getFormat();
     }
 
     public ParseResponse parse(String rawText, String source) {
+        return parse(rawText, source, null);
+    }
+
+    public ParseResponse parse(String rawText, String source, Long userId) {
         if (rawText == null || rawText.isBlank()) {
             return new ParseResponse(false, null, 0.0, "none", "输入文本为空");
         }
@@ -62,7 +67,7 @@ public class InterviewParseService {
         String type = detectType(rawText);
 
         if (company == null || position == null || time == null) {
-            return parseWithAi(rawText);
+            return parseWithAi(rawText, userId);
         }
 
         CreateInterviewScheduleRequest request = new CreateInterviewScheduleRequest(
@@ -78,8 +83,9 @@ public class InterviewParseService {
         return new ParseResponse(true, request, 0.85, "rule", "规则解析成功");
     }
 
-    private ParseResponse parseWithAi(String rawText) {
+    private ParseResponse parseWithAi(String rawText, Long userId) {
         try {
+            ChatClient chatClient = llmChatClientRegistry.getDefaultChatClient(userId);
             CreateInterviewScheduleRequest request = structuredOutputInvoker.invoke(chatClient, systemPrompt, rawText,
                     outputConverter, ErrorCode.AI_SERVICE_ERROR, "", "解析面试邀约", log);
             if (request != null && request.companyName() != null && !request.companyName().isBlank()

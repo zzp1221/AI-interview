@@ -94,8 +94,8 @@ public class InterviewScheduleController {
     @PostMapping("/api/interview-schedules/parse")
     @RateLimit(dimensions = {RateLimit.Dimension.USER}, count = 10, timeUnit = RateLimit.TimeUnit.MINUTES)
     public Result<ParseResponse> parse(@Valid @RequestBody ParseRequest request) {
-        currentUserProvider.getRequiredUserId();
-        return Result.success(parseService.parse(request.rawText(), request.source()));
+        Long userId = currentUserProvider.getRequiredUserId();
+        return Result.success(parseService.parse(request.rawText(), request.source(), userId));
     }
 }
 
