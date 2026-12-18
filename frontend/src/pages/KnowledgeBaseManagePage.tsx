@@ -11,6 +11,7 @@ import {
   Edit3,
   Eye,
   FileText,
+  FileQuestion,
   HardDrive,
   Loader2,
   MessageSquare,
@@ -26,6 +27,7 @@ import DeleteConfirmDialog from '../components/DeleteConfirmDialog';
 interface KnowledgeBaseManagePageProps {
   onUpload: () => void;
   onChat: () => void;
+  onQuestionBank: (knowledgeBase: KnowledgeBaseItem) => void;
 }
 
 // 格式化文件大小
@@ -112,7 +114,7 @@ function StatCard({
   );
 }
 
-export default function KnowledgeBaseManagePage({ onUpload, onChat }: KnowledgeBaseManagePageProps) {
+export default function KnowledgeBaseManagePage({ onUpload, onChat, onQuestionBank }: KnowledgeBaseManagePageProps) {
   const [stats, setStats] = useState<KnowledgeBaseStats | null>(null);
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -553,6 +555,14 @@ export default function KnowledgeBaseManagePage({ onUpload, onChat }: KnowledgeB
                   </td>
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end gap-1">
+                      <button
+                        onClick={() => onQuestionBank(kb)}
+                        disabled={kb.vectorStatus !== 'COMPLETED'}
+                        className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-primary-50 hover:text-primary-600 disabled:cursor-not-allowed disabled:opacity-30 dark:hover:bg-primary-900/30"
+                        title={kb.vectorStatus === 'COMPLETED' ? '管理面试题库' : '向量化完成后可生成题库'}
+                      >
+                        <FileQuestion className="h-4 w-4" />
+                      </button>
                       {/* 下载按钮 */}
                       <button
                         onClick={() => handleDownload(kb)}
