@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -90,6 +91,24 @@ public class InterviewSessionService {
 
         persistenceService.saveSession(sessionId, request.resumeId(), questions.size(), questions);
         return getSession(sessionId);
+    }
+
+    /** Starts a durable text session with a snapshot of published knowledge-base questions. */
+    public InterviewSessionDTO createQuestionBankSession(Long userId, Long resumeId, Long knowledgeBaseId,
+                                                         UUID requestId, Supplier<List<InterviewQuestionDTO>> questions) {
+        persistenceService.requireUserResume(resumeId, userId);
+        String sessionId = UUID.nameUUIDFromBytes(("knowledgebase:" + userId + ":" + resumeId + ":"
+                + knowledgeBaseId + ":" + requestId).getBytes(StandardCharsets.UTF_8)).toString();
+        return redisService.executeWithLock("interview:create:" + resumeId, 5, -1, TimeUnit.SECONDS, () -> {
+            if (persistenceService.findBySessionId(sessionId).isEmpty()) {
+                List<InterviewQuestionDTO> selected = questions.get();
+                if (selected.isEmpty()) {
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "请至少选择一道已发布题目");
+                }
+                persistenceService.saveSession(sessionId, resumeId, selected.size(), selected);
+            }
+            return getSession(sessionId);
+        });
     }
 
     /**
@@ -174,7 +193,7 @@ public class InterviewSessionService {
         }
         return Map.of(
             "completed", false,
-            "question", question
+            "question", question.withoutReference()
         );
     }
 
@@ -244,7 +263,7 @@ public class InterviewSessionService {
         if (completed) {
             evaluateStreamProducer.sendEvaluateTask(request.sessionId());
         }
-        return new SubmitAnswerResponse(!completed, completed ? null : questions.get(nextIndex),
+        return new SubmitAnswerResponse(!completed, completed ? null : questions.get(nextIndex).withoutReference(),
             nextIndex, questions.size());
     }
 
@@ -338,7 +357,7 @@ public class InterviewSessionService {
             session.getResumeText(),
             questions.size(),
             session.getCurrentIndex(),
-            questions,
+            questions.stream().map(InterviewQuestionDTO::withoutReference).toList(),
             session.getStatus()
         );
     }

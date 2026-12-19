@@ -23,11 +23,14 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -107,6 +110,36 @@ class InterviewSessionServiceTest {
 
         assertThat(sessions.createSession(request).sessionId()).isEqualTo(SESSION_ID);
         verifyNoInteractions(questionService);
+    }
+
+    @Test
+    void practiceSessionRetryReusesStoredQuestionsWithoutReturningReferences() {
+        InterviewQuestionDTO bankQuestion = FIRST.withReference("参考答案", List.of("评分要点"));
+        CachedSession cached = new CachedSession(SESSION_ID, "简历", 42L, List.of(bankQuestion),
+                0, SessionStatus.CREATED, objectMapper);
+        when(persistence.findBySessionId(anyString())).thenReturn(Optional.of(new InterviewSessionEntity()));
+        when(cache.getSession(anyString())).thenReturn(Optional.of(cached));
+
+        var result = sessions.createQuestionBankSession(7L, 42L, 11L, UUID.randomUUID(), () -> {
+            throw new AssertionError("重试不应重新加载题库");
+        });
+
+        assertThat(result.questions()).containsExactly(FIRST);
+        verify(persistence).requireUserResume(42L, 7L);
+        verify(persistence, never()).saveSession(anyString(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void candidateQuestionResponsesHideScoringReferences() {
+        CachedSession cached = new CachedSession(SESSION_ID, "简历", 42L,
+                List.of(FIRST.withReference("参考答案一", List.of("要点一")),
+                        SECOND.withReference("参考答案二", List.of("要点二"))),
+                0, SessionStatus.IN_PROGRESS, objectMapper);
+        when(cache.getSession(SESSION_ID)).thenReturn(Optional.of(cached));
+
+        assertThat(sessions.getCurrentQuestionResponse(SESSION_ID)).containsEntry("question", FIRST);
+        assertThat(sessions.submitAnswer(new SubmitAnswerRequest(SESSION_ID, 0, "候选答案")).nextQuestion())
+                .isEqualTo(SECOND);
     }
 
     private CachedSession cacheAt(int index) {

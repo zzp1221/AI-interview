@@ -1,4 +1,5 @@
 import { request } from './request';
+import type { InterviewSession } from '../types/interview';
 
 export type KnowledgeBaseQuestionStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export type QuestionGenerationStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
@@ -67,5 +68,11 @@ export const knowledgeBaseQuestionsApi = {
 
   delete(questionId: number) {
     return request.delete<void>(`/api/knowledgebase/questions/${questionId}`);
+  },
+
+  startPractice(knowledgeBaseId: number, resumeId: number, questionIds: number[], requestId: string) {
+    return request.post<InterviewSession>(`/api/knowledgebase/${knowledgeBaseId}/questions/practice`, {
+      resumeId, questionIds, requestId,
+    });
   },
 };

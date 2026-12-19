@@ -8,6 +8,7 @@ import {
   EyeOff,
   FileQuestion,
   LoaderCircle,
+  Play,
   Pencil,
   Plus,
   RefreshCw,
@@ -21,11 +22,13 @@ import {
   type KnowledgeBaseQuestionStatus,
   type QuestionGenerationJob,
 } from '../api/knowledgeBaseQuestions';
+import StartQuestionBankPracticeDialog from '../components/StartQuestionBankPracticeDialog';
 
 interface KnowledgeBaseQuestionBankPageProps {
   knowledgeBaseId: number;
   knowledgeBaseName: string;
   onBack: () => void;
+  onPracticeStarted: (resumeId: number, sessionId: string) => void;
 }
 
 const statusLabels: Record<KnowledgeBaseQuestionStatus, string> = {
@@ -46,6 +49,7 @@ export default function KnowledgeBaseQuestionBankPage({
   knowledgeBaseId,
   knowledgeBaseName,
   onBack,
+  onPracticeStarted,
 }: KnowledgeBaseQuestionBankPageProps) {
   const [questions, setQuestions] = useState<KnowledgeBaseQuestion[]>([]);
   const [status, setStatus] = useState<KnowledgeBaseQuestionStatus | ''>('');
@@ -63,6 +67,8 @@ export default function KnowledgeBaseQuestionBankPage({
   });
   const [revealedIds, setRevealedIds] = useState<Set<number>>(new Set());
   const [saving, setSaving] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [showPractice, setShowPractice] = useState(false);
 
   const loadQuestions = useCallback(async () => {
     setLoading(true);
@@ -165,6 +171,7 @@ export default function KnowledgeBaseQuestionBankPage({
     setError('');
     try {
       await knowledgeBaseQuestionsApi.updateStatus(question.id, nextStatus);
+      if (nextStatus === 'ARCHIVED') removeSelectedQuestion(question.id);
       await loadQuestions();
     } catch (statusError) {
       setError(statusError instanceof Error ? statusError.message : '题目状态更新失败');
@@ -186,6 +193,7 @@ export default function KnowledgeBaseQuestionBankPage({
     setError('');
     try {
       await knowledgeBaseQuestionsApi.delete(question.id);
+      removeSelectedQuestion(question.id);
       await loadQuestions();
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : '题目删除失败');
@@ -197,6 +205,23 @@ export default function KnowledgeBaseQuestionBankPage({
       const next = new Set(previous);
       if (next.has(questionId)) next.delete(questionId);
       else next.add(questionId);
+      return next;
+    });
+  };
+
+  const removeSelectedQuestion = (questionId: number) => {
+    setSelectedIds(previous => {
+      const next = new Set(previous);
+      next.delete(questionId);
+      return next;
+    });
+  };
+
+  const togglePracticeQuestion = (questionId: number) => {
+    setSelectedIds(previous => {
+      const next = new Set(previous);
+      if (next.has(questionId)) next.delete(questionId);
+      else if (next.size < 20) next.add(questionId);
       return next;
     });
   };
@@ -215,14 +240,23 @@ export default function KnowledgeBaseQuestionBankPage({
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{knowledgeBaseName}</h1>
           <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">生成后先检查题目与参考答案，再发布到练习题库。</p>
         </div>
-        <button
-          onClick={() => setShowGenerate(true)}
-          disabled={isGenerating}
-          className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isGenerating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-          {isGenerating ? '正在生成' : '生成题目'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setShowPractice(true)}
+            disabled={!selectedIds.size}
+            className="inline-flex items-center gap-2 rounded-xl border border-primary-200 px-4 py-2.5 text-sm font-medium text-primary-700 transition hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-primary-800 dark:text-primary-300 dark:hover:bg-primary-900/30"
+          >
+            <Play className="h-4 w-4" /> 练习所选{selectedIds.size ? ` (${selectedIds.size}/20)` : ''}
+          </button>
+          <button
+            onClick={() => setShowGenerate(true)}
+            disabled={isGenerating}
+            className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isGenerating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {isGenerating ? '正在生成' : '生成题目'}
+          </button>
+        </div>
       </header>
 
       {job && (
@@ -303,6 +337,18 @@ export default function KnowledgeBaseQuestionBankPage({
                       <span className="text-xs text-slate-400">{difficultyLabels[question.difficulty]}</span>
                     </div>
                     <h2 className="whitespace-pre-wrap text-base font-medium leading-7 text-slate-900 dark:text-white">{question.question}</h2>
+                    {question.status === 'PUBLISHED' && (
+                      <label className="mt-3 inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(question.id)}
+                          onChange={() => togglePracticeQuestion(question.id)}
+                          disabled={selectedIds.size >= 20 && !selectedIds.has(question.id)}
+                          className="h-4 w-4 accent-primary-600"
+                        />
+                        加入练习
+                      </label>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <button onClick={() => handleEdit(question)} title="编辑题目" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-primary-600 dark:hover:bg-slate-700"><Pencil className="h-4 w-4" /></button>
@@ -381,6 +427,15 @@ export default function KnowledgeBaseQuestionBankPage({
           </div>
         )}
       </AnimatePresence>
+
+      {showPractice && (
+        <StartQuestionBankPracticeDialog
+          knowledgeBaseId={knowledgeBaseId}
+          questionIds={[...selectedIds]}
+          onClose={() => setShowPractice(false)}
+          onStart={onPracticeStarted}
+        />
+      )}
     </div>
   );
 }

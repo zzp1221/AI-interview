@@ -83,10 +83,16 @@ function InterviewWrapper() {
   const { resumeId } = useParams<{ resumeId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  const existingSessionId = new URLSearchParams(location.search).get('sessionId') ?? undefined;
+  const knowledgeBaseId = new URLSearchParams(location.search).get('knowledgeBaseId');
   const [resumeText, setResumeText] = useState<string>('');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (existingSessionId) {
+      setLoading(false);
+      return;
+    }
     // 优先从location state获取resumeText
     const stateText = (location.state as { resumeText?: string })?.resumeText;
     if (stateText) {
@@ -106,13 +112,17 @@ function InterviewWrapper() {
     } else {
       setLoading(false);
     }
-  }, [resumeId, location.state]);
+  }, [resumeId, location.state, existingSessionId]);
 
   if (!resumeId) {
     return <Navigate to="/history" replace />;
   }
 
   const handleBack = () => {
+    if (existingSessionId && knowledgeBaseId && /^[1-9]\d*$/.test(knowledgeBaseId)) {
+      navigate(`/knowledgebase/${knowledgeBaseId}/questions`);
+      return;
+    }
     // 尝试返回详情页，如果失败则返回历史列表
     navigate(`/history/${resumeId}`, { replace: false });
   };
@@ -135,8 +145,10 @@ function InterviewWrapper() {
 
   return (
     <Interview
+      key={existingSessionId ?? resumeId}
       resumeText={resumeText}
       resumeId={parseInt(resumeId, 10)}
+      existingSessionId={existingSessionId}
       onBack={handleBack}
       onInterviewComplete={handleInterviewComplete}
     />
@@ -272,7 +284,18 @@ function KnowledgeBaseQuestionBankPageWrapper() {
     return <Navigate to="/knowledgebase" replace />;
   }
 
-  return <KnowledgeBaseQuestionBankPage knowledgeBaseId={id} knowledgeBaseName={name} onBack={() => navigate('/knowledgebase')} />;
+  return (
+    <KnowledgeBaseQuestionBankPage
+      key={id}
+      knowledgeBaseId={id}
+      knowledgeBaseName={name}
+      onBack={() => navigate('/knowledgebase')}
+      onPracticeStarted={(resumeId, sessionId) => {
+        const query = new URLSearchParams({ sessionId, knowledgeBaseId: String(id) });
+        navigate(`/interview/${resumeId}?${query}`);
+      }}
+    />
+  );
 }
 
 // 知识库问答页面包装器

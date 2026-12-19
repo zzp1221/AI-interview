@@ -6,6 +6,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import InterviewConfigPanel from '../components/InterviewConfigPanel';
 import InterviewChatPanel from '../components/InterviewChatPanel';
 import type {CreateInterviewRequest, InterviewQuestion, InterviewSession} from '../types/interview';
+import { createRequestId } from '../utils/requestId';
 
 type InterviewStage = 'config' | 'interview';
 
@@ -19,21 +20,14 @@ interface Message {
 interface InterviewProps {
   resumeText: string;
   resumeId?: number;
+  existingSessionId?: string;
   onBack: () => void;
   onInterviewComplete: () => void;
 }
 
 type PendingInterview = Omit<CreateInterviewRequest, 'resumeText'>;
 
-function createRequestId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
-}
-
-export default function Interview({ resumeText, resumeId, onBack, onInterviewComplete }: InterviewProps) {
+export default function Interview({ resumeText, resumeId, existingSessionId, onBack, onInterviewComplete }: InterviewProps) {
   const [stage, setStage] = useState<InterviewStage>('config');
   const [questionCount, setQuestionCount] = useState(8);
   const [session, setSession] = useState<InterviewSession | null>(null);
@@ -61,7 +55,7 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
 
   // 检查是否有未完成的面试（组件挂载时和resumeId变化时）
   useEffect(() => {
-    if (!resumeId || resumedCreation.current) return;
+    if (!resumeId || resumedCreation.current || existingSessionId) return;
     resumedCreation.current = true;
     let pending: PendingInterview | null = null;
     try {
@@ -82,9 +76,26 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
       void checkUnfinishedSession();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resumeId]);
+  }, [resumeId, existingSessionId]);
 
   useEffect(() => {
+    if (!existingSessionId) return;
+    let active = true;
+    setCheckingUnfinished(true);
+    setError('');
+    interviewApi.getSession(existingSessionId).then(existing => {
+      if (active) restoreSession(existing);
+    }).catch(error => {
+      if (active) setError(error instanceof Error ? error.message : '练习会话加载失败');
+    }).finally(() => {
+      if (active) setCheckingUnfinished(false);
+    });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [existingSessionId]);
+
+  useEffect(() => {
+    if (existingSessionId) return;
     const loadSkills = async () => {
       setLoadingSkills(true);
       try {
@@ -97,7 +108,7 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
       }
     };
     loadSkills();
-  }, []);
+  }, [existingSessionId]);
 
   const checkUnfinishedSession = async () => {
     if (!resumeId) return;
@@ -343,6 +354,17 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
       />
     );
   };
+
+  if (existingSessionId && stage === 'config') {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-12 text-center">
+        {error ? <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-300">{error}</p> : (
+          <p className="mb-4 text-sm text-slate-500 dark:text-slate-300">正在加载练习会话…</p>
+        )}
+        {error && <button onClick={onBack} className="text-sm font-medium text-primary-600 hover:text-primary-700">返回题库</button>}
+      </div>
+    );
+  }
 
   const stageSubtitles = {
     config: '配置您的面试参数',

@@ -1,5 +1,8 @@
 package interview.modules.interview.model;
 
+import java.util.List;
+import java.util.Objects;
+
 /**
  * 面试问题DTO
  */
@@ -12,8 +15,21 @@ public record InterviewQuestionDTO(
         Integer score,        // 单题得分 (0-100)
         String feedback,      // 单题反馈
         boolean isFollowUp,   // 是否为追问
-        Integer parentQuestionIndex // 追问关联的主问题索引
+        Integer parentQuestionIndex, // 追问关联的主问题索引
+        String referenceAnswer,
+        List<String> keyPoints
 ) {
+    public InterviewQuestionDTO(int questionIndex, String question, QuestionType type, String category,
+                                String userAnswer, Integer score, String feedback, boolean isFollowUp,
+                                Integer parentQuestionIndex) {
+        this(questionIndex, question, type, category, userAnswer, score, feedback, isFollowUp,
+            parentQuestionIndex, null, List.of());
+    }
+
+    public InterviewQuestionDTO {
+        keyPoints = keyPoints == null ? List.of() : keyPoints.stream().filter(Objects::nonNull).toList();
+    }
+
     public enum QuestionType {
         PROJECT,          // 项目经历
         JAVA_BASIC,       // Java基础
@@ -51,7 +67,8 @@ public record InterviewQuestionDTO(
      */
     public InterviewQuestionDTO withAnswer(String answer) {
         return new InterviewQuestionDTO(
-                questionIndex, question, type, category, answer, score, feedback, isFollowUp, parentQuestionIndex);
+                questionIndex, question, type, category, answer, score, feedback, isFollowUp, parentQuestionIndex,
+                referenceAnswer, keyPoints);
     }
 
     /**
@@ -59,6 +76,17 @@ public record InterviewQuestionDTO(
      */
     public InterviewQuestionDTO withEvaluation(int score, String feedback) {
         return new InterviewQuestionDTO(
-                questionIndex, question, type, category, userAnswer, score, feedback, isFollowUp, parentQuestionIndex);
+                questionIndex, question, type, category, userAnswer, score, feedback, isFollowUp, parentQuestionIndex,
+                referenceAnswer, keyPoints);
+    }
+
+    public InterviewQuestionDTO withReference(String referenceAnswer, List<String> keyPoints) {
+        return new InterviewQuestionDTO(
+            questionIndex, question, type, category, userAnswer, score, feedback, isFollowUp, parentQuestionIndex,
+            referenceAnswer, keyPoints);
+    }
+
+    public InterviewQuestionDTO withoutReference() {
+        return referenceAnswer == null && keyPoints.isEmpty() ? this : withReference(null, List.of());
     }
 }
