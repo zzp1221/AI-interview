@@ -1,0 +1,28 @@
+id: ali-backend
+name: 阿里后端
+categories:
+  - key: DELIVERY
+    label: 复杂需求落地
+    priority: CORE
+    ref: shared/distributed.md
+    shared: true
+  - key: SPRING
+    label: Java 服务治理
+    priority: CORE
+    ref: shared/spring.md
+    shared: true
+  - key: MYSQL
+    label: 数据建模与事务
+    priority: NORMAL
+    ref: shared/mysql.md
+    shared: true
+  - key: REDIS
+    label: 缓存设计与故障应对
+    priority: NORMAL
+    ref: shared/redis.md
+    shared: true
+  - key: SYSTEM_DESIGN
+    label: 业务系统扩展
+    priority: NORMAL
+    ref: shared/system-design-scenarios.md
+    shared: true
