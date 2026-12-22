@@ -95,7 +95,7 @@ export default function LlmProviderSettingsPage() {
         <p className="text-sm font-medium uppercase tracking-[0.2em] text-cyan-300">模型服务</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight">AI 模型设置</h1>
         <p className="mt-3 leading-7 text-slate-400">
-          设置个人模型服务后，将用于之后的面试出题。API Key 会在服务端加密保存。
+          默认模型用于文字面试出题、JD 解析、简历分析、邀约解析和新建语音面试。API Key 在服务端加密保存。
         </p>
       </header>
 

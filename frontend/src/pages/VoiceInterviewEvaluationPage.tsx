@@ -10,15 +10,22 @@ export default function VoiceInterviewEvaluationPage() {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [detail, setDetail] = useState<VoiceEvaluationDetail | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [canRetry, setCanRetry] = useState(false);
 
   useEffect(() => {
-    let timer: number | null = null;
+    if (!sessionId) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    setLoading(true);
+    setError('');
+    setCanRetry(false);
+    setDetail(null);
 
     const poll = async () => {
-      if (!sessionId) return;
       try {
-        const id = Number(sessionId);
-        const result = await voiceInterviewApi.getEvaluation(id);
+        const result = await voiceInterviewApi.getEvaluation(Number(sessionId));
+        if (cancelled) return;
         setStatus(result.evaluateStatus ?? null);
         if (result.evaluateStatus === 'COMPLETED' && result.evaluation) {
           setDetail(result.evaluation);
@@ -27,32 +34,46 @@ export default function VoiceInterviewEvaluationPage() {
         }
         if (result.evaluateStatus === 'FAILED') {
           setError(result.evaluateError ?? '评估失败');
+          setCanRetry(true);
           setLoading(false);
           return;
         }
-      } catch {
-        try {
-          await voiceInterviewApi.generateEvaluation(Number(sessionId));
-        } catch {
-          setError('触发评估失败');
+        if (!result.evaluateStatus) {
+          setError('尚未生成评估报告');
+          setCanRetry(true);
           setLoading(false);
           return;
         }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : '读取评估失败');
+          setLoading(false);
+        }
+        return;
       }
       timer = window.setTimeout(poll, 2500);
     };
 
-    poll();
+    void poll();
     return () => {
-      if (timer) window.clearTimeout(timer);
+      cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [sessionId]);
+  }, [sessionId, attempt]);
 
   const retry = async () => {
     if (!sessionId) return;
     setLoading(true);
     setError('');
-    await voiceInterviewApi.generateEvaluation(Number(sessionId));
+    try {
+      if (canRetry) {
+        await voiceInterviewApi.generateEvaluation(Number(sessionId));
+      }
+      setAttempt((count) => count + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '触发评估失败');
+      setLoading(false);
+    }
   };
 
   if (loading) {
@@ -111,6 +132,26 @@ export default function VoiceInterviewEvaluationPage() {
         <div className="font-semibold text-slate-800 dark:text-white">改进建议</div>
         {detail.improvements.map((s, i) => <div key={i} className="text-sm text-slate-700 dark:text-slate-200">- {s}</div>)}
       </div>
+
+      {detail.answers.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="font-semibold text-slate-800 dark:text-white">逐题评估</h2>
+          {detail.answers.map((answer) => (
+            <article key={answer.questionIndex} className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 space-y-2 text-sm">
+              <h3 className="font-medium text-slate-800 dark:text-white">{answer.question}</h3>
+              <p className="text-primary-500">{answer.score} 分 · {answer.category}</p>
+              <p>{answer.userAnswer}</p>
+              <p>{answer.feedback}</p>
+              {answer.referenceAnswer && (
+                <details>
+                  <summary className="cursor-pointer">参考答案</summary>
+                  <p className="whitespace-pre-wrap mt-2">{answer.referenceAnswer}</p>
+                </details>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

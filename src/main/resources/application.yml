@@ -97,6 +97,33 @@ app:
     follow-up-count: ${APP_INTERVIEW_FOLLOW_UP_COUNT:1}
     evaluation:
       batch-size: ${APP_INTERVIEW_EVALUATION_BATCH_SIZE:8}
+  voice-interview:
+    llm-provider: ${APP_VOICE_INTERVIEW_LLM_PROVIDER:dashscope}
+    ai-question-max-chars: ${APP_VOICE_AI_QUESTION_MAX_CHARS:120}
+    qwen:
+      asr:
+        enabled: ${APP_VOICE_QWEN_ASR_ENABLED:false}
+        url: wss://dashscope.aliyuncs.com/api-ws/v1/realtime
+        model: qwen3-asr-flash-realtime
+        api-key: ${AI_BAILIAN_API_KEY:}
+        language: zh
+        format: pcm
+        sample-rate: 16000
+        enable-turn-detection: true
+        turn-detection-type: server_vad
+        turn-detection-threshold: 0.0
+        turn-detection-silence-duration-ms: ${APP_VOICE_ASR_SILENCE_MS:2000}
+      tts:
+        enabled: ${APP_VOICE_QWEN_TTS_ENABLED:false}
+        model: qwen3-tts-flash-realtime
+        api-key: ${AI_BAILIAN_API_KEY:}
+        voice: Cherry
+        format: pcm
+        sample-rate: 24000
+        mode: commit
+        language-type: Chinese
+        speech-rate: 1.0
+        volume: 60
   resume:
     upload-dir: ${java.io.tmpdir}/ai-interview/resumes
     allowed-types:

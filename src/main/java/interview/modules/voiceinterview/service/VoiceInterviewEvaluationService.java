@@ -2,6 +2,9 @@ package interview.modules.voiceinterview.service;
 
 import interview.common.exception.BusinessException;
 import interview.common.exception.ErrorCode;
+import interview.modules.interview.model.InterviewQuestionDTO;
+import interview.modules.interview.model.InterviewReportDTO;
+import interview.modules.interview.service.AnswerEvaluationService;
 import interview.modules.voiceinterview.dto.VoiceEvaluationDetailDTO;
 import interview.modules.voiceinterview.model.VoiceInterviewEvaluationEntity;
 import interview.modules.voiceinterview.model.VoiceInterviewMessageEntity;
@@ -10,12 +13,14 @@ import interview.modules.voiceinterview.repository.VoiceInterviewMessageReposito
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -25,52 +30,40 @@ public class VoiceInterviewEvaluationService {
     private final VoiceInterviewEvaluationRepository evaluationRepository;
     private final VoiceInterviewMessageRepository messageRepository;
     private final ObjectMapper objectMapper;
+    private final AnswerEvaluationService answerEvaluationService;
 
-    @Transactional
     public VoiceEvaluationDetailDTO generateEvaluation(Long sessionId) {
         List<VoiceInterviewMessageEntity> messages = messageRepository.findBySessionIdOrderBySequenceNumAsc(sessionId);
-        List<VoiceEvaluationDetailDTO.AnswerDetail> answers = new ArrayList<>();
-        int totalScore = 0;
-        int idx = 0;
-
+        List<InterviewQuestionDTO> questions = new ArrayList<>();
+        String previousQuestion = "请介绍你的相关经验。";
         for (VoiceInterviewMessageEntity msg : messages) {
-            if (msg.getUserRecognizedText() == null || msg.getUserRecognizedText().isBlank()) {
-                continue;
+            if (msg.getUserRecognizedText() != null && !msg.getUserRecognizedText().isBlank()) {
+                questions.add(InterviewQuestionDTO.create(questions.size(), previousQuestion,
+                        InterviewQuestionDTO.QuestionType.GENERAL, msg.getPhase() == null ? "综合" : msg.getPhase())
+                        .withAnswer(msg.getUserRecognizedText()));
             }
-            int score = scoreByLength(msg.getUserRecognizedText());
-            totalScore += score;
-            answers.add(new VoiceEvaluationDetailDTO.AnswerDetail(
-                    idx,
-                    msg.getAiGeneratedText() == null ? "追问" : msg.getAiGeneratedText(),
-                    msg.getPhase() == null ? "综合" : msg.getPhase(),
-                    msg.getUserRecognizedText(),
-                    score,
-                    score >= 75 ? "回答结构较清晰，建议补充量化结果。" : "建议先给结论，再说明方案与取舍。",
-                    null,
-                    null
-            ));
-            idx++;
+            if (msg.getAiGeneratedText() != null && !msg.getAiGeneratedText().isBlank()) {
+                previousQuestion = msg.getAiGeneratedText();
+            }
         }
-
-        int questionCount = answers.size();
-        int overall = questionCount == 0 ? 0 : Math.round((float) totalScore / questionCount);
-        List<String> strengths = questionCount == 0
-                ? List.of("暂无有效答题记录")
-                : List.of("表达连贯性较好", "能结合经历进行回答");
-        List<String> improvements = questionCount == 0
-                ? List.of("先完成至少一轮有效问答")
-                : List.of("回答中增加量化指标", "多解释技术取舍和边界场景");
-
-        VoiceEvaluationDetailDTO dto = new VoiceEvaluationDetailDTO(
-                sessionId,
-                questionCount,
-                overall,
-                questionCount == 0 ? "本次未形成有效语音问答。" : "整体表现中等偏上，建议强化深度追问场景下的结构化表达。",
-                strengths,
-                improvements,
-                answers
-        );
-
+        VoiceEvaluationDetailDTO dto;
+        if (questions.isEmpty()) {
+            dto = new VoiceEvaluationDetailDTO(sessionId, 0, 0, "本次未形成有效语音问答。",
+                    List.of(), List.of("先完成至少一轮有效问答"), List.of());
+        } else {
+            InterviewReportDTO report = answerEvaluationService.evaluateInterview("voice-" + sessionId, "", questions);
+            Map<Integer, InterviewReportDTO.ReferenceAnswer> references = report.referenceAnswers().stream()
+                    .collect(Collectors.toMap(InterviewReportDTO.ReferenceAnswer::questionIndex, Function.identity()));
+            List<VoiceEvaluationDetailDTO.AnswerDetail> answers = report.questionDetails().stream().map(answer -> {
+                InterviewReportDTO.ReferenceAnswer reference = references.get(answer.questionIndex());
+                return new VoiceEvaluationDetailDTO.AnswerDetail(answer.questionIndex(), answer.question(),
+                        answer.category(), answer.userAnswer(), answer.score(), answer.feedback(),
+                        reference == null ? null : reference.referenceAnswer(),
+                        reference == null ? List.of() : reference.keyPoints());
+            }).toList();
+            dto = new VoiceEvaluationDetailDTO(sessionId, report.totalQuestions(), report.overallScore(),
+                    report.overallFeedback(), report.strengths(), report.improvements(), answers);
+        }
         saveEvaluation(dto);
         return dto;
     }
@@ -112,12 +105,4 @@ public class VoiceInterviewEvaluationService {
         }
     }
 
-    private int scoreByLength(String text) {
-        int len = text == null ? 0 : text.trim().length();
-        if (len >= 180) return 90;
-        if (len >= 120) return 82;
-        if (len >= 80) return 74;
-        if (len >= 40) return 65;
-        return 55;
-    }
 }

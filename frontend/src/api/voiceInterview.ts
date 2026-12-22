@@ -111,6 +111,9 @@ export const voiceInterviewApi = {
 export interface WebSocketEventHandlers {
   onSubtitle?: (text: string, isFinal: boolean) => void;
   onText?: (content: string) => void;
+  onAudio?: (base64Wav: string, text?: string) => void;
+  onServerError?: (message: string) => void;
+  onControl?: (action: string, message?: string) => void;
   onOpen?: () => void;
   onClose?: () => void;
   onError?: (error: Event) => void;
@@ -127,12 +130,29 @@ export class VoiceInterviewWebSocket {
     this.ws.onerror = (err) => this.handlers.onError?.(err);
     this.ws.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data) as { type: string; text?: string; isFinal?: boolean; content?: string };
+        const data = JSON.parse(event.data) as {
+          type: string;
+          text?: string;
+          isFinal?: boolean;
+          content?: string;
+          message?: string;
+          action?: string;
+          data?: string;
+        };
         if (data.type === 'subtitle' && data.text != null) {
           this.handlers.onSubtitle?.(data.text, !!data.isFinal);
         }
         if (data.type === 'text' && data.content != null) {
           this.handlers.onText?.(data.content);
+        }
+        if (data.type === 'audio' && data.data) {
+          this.handlers.onAudio?.(data.data, data.text);
+        }
+        if (data.type === 'error' && data.message) {
+          this.handlers.onServerError?.(data.message);
+        }
+        if (data.type === 'control' && data.action) {
+          this.handlers.onControl?.(data.action, data.message);
         }
       } catch {
         // ignore malformed messages
@@ -149,6 +169,14 @@ export class VoiceInterviewWebSocket {
   submitText(text: string) {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'control', action: 'submit', data: { text } }));
+      return true;
+    }
+    return false;
+  }
+
+  startPhase(phase: 'INTRO' | 'TECH' | 'PROJECT' | 'HR') {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'control', action: 'start_phase', phase }));
     }
   }
 
@@ -157,4 +185,3 @@ export class VoiceInterviewWebSocket {
     this.ws = null;
   }
 }
-
