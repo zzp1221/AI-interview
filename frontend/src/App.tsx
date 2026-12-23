@@ -11,6 +11,7 @@ const UploadPage = lazy(() => import('./pages/UploadPage'));
 const HistoryList = lazy(() => import('./pages/HistoryPage'));
 const ResumeDetailPage = lazy(() => import('./pages/ResumeDetailPage'));
 const Interview = lazy(() => import('./pages/InterviewPage'));
+const InterviewHubPage = lazy(() => import('./pages/InterviewHubPage'));
 const InterviewHistoryPage = lazy(() => import('./pages/InterviewHistoryPage'));
 const InterviewSchedulePage = lazy(() => import('./pages/InterviewSchedulePage'));
 const VoiceInterviewPage = lazy(() => import('./pages/VoiceInterviewPage'));
@@ -66,7 +67,7 @@ function ResumeDetailWrapper() {
   };
 
   const handleStartInterview = (resumeText: string, resumeId: number) => {
-    navigate(`/interview/${resumeId}`, { state: { resumeText } });
+    navigate(`/interview-hub/${resumeId}`, { state: { resumeText, openStartDialog: true } });
   };
 
   return (
@@ -206,6 +207,8 @@ function App() {
             <Route path="history" element={<HistoryListWrapper />} />
             <Route path="history/:resumeId" element={<ResumeDetailWrapper />} />
             <Route path="interviews" element={<InterviewHistoryWrapper />} />
+            <Route path="interview-hub" element={<InterviewHubPage />} />
+            <Route path="interview-hub/:resumeId" element={<InterviewHubPage />} />
             <Route path="interview-schedule" element={<InterviewSchedulePage />} />
             <Route path="voice-interview" element={<VoiceInterviewPage />} />
             <Route path="voice-interview/:sessionId/evaluation" element={<VoiceInterviewEvaluationPage />} />
