@@ -1,0 +1,102 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-interview_guide}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  rustfs:
+    image: rustfs/rustfs:1.0.0-rc.6
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${APP_STORAGE_ACCESS_KEY:?Set APP_STORAGE_ACCESS_KEY in .env}
+      RUSTFS_SECRET_KEY: ${APP_STORAGE_SECRET_KEY:?Set APP_STORAGE_SECRET_KEY in .env}
+      RUSTFS_RPC_SECRET: ${RUSTFS_RPC_SECRET:?Set RUSTFS_RPC_SECRET in .env}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/bin/curl", "--fail", "--silent", "http://localhost:9000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 12
+
+  rustfs-init:
+    image: amazon/aws-cli:2.34.0
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: ${APP_STORAGE_ACCESS_KEY:?Set APP_STORAGE_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${APP_STORAGE_SECRET_KEY:?Set APP_STORAGE_SECRET_KEY in .env}
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+      APP_STORAGE_BUCKET: ${APP_STORAGE_BUCKET:-interview-guide}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        aws configure set default.s3.addressing_style path
+        aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket "$$APP_STORAGE_BUCKET" >/dev/null 2>&1 ||
+          aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket "$$APP_STORAGE_BUCKET"
+
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs-init:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-interview_guide}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      APP_STORAGE_ENDPOINT: http://rustfs:9000
+      APP_STORAGE_ACCESS_KEY: ${APP_STORAGE_ACCESS_KEY:?Set APP_STORAGE_ACCESS_KEY in .env}
+      APP_STORAGE_SECRET_KEY: ${APP_STORAGE_SECRET_KEY:?Set APP_STORAGE_SECRET_KEY in .env}
+      APP_STORAGE_BUCKET: ${APP_STORAGE_BUCKET:-interview-guide}
+      AI_BAILIAN_API_KEY: ${AI_BAILIAN_API_KEY:-}
+      APP_AUTH_TOKEN_SECRET: ${APP_AUTH_TOKEN_SECRET:-}
+      APP_AI_PROVIDER_ENCRYPTION_KEY: ${APP_AI_PROVIDER_ENCRYPTION_KEY:-}
+      APP_VOICE_QWEN_ASR_ENABLED: ${APP_VOICE_QWEN_ASR_ENABLED:-false}
+      APP_VOICE_QWEN_TTS_ENABLED: ${APP_VOICE_QWEN_TTS_ENABLED:-false}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Duser.timezone=Asia/Shanghai}
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - app
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+
+volumes:
+  postgres_data:
+  redis_data:
+  rustfs_data:

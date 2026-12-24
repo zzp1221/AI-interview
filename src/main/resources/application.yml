@@ -71,8 +71,20 @@ spring:
         initialize-schema: true
         remove-existing-vector-store-table: false  # 保留现有表和数据
 
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+  swagger-ui:
+    path: /swagger-ui.html
+    enabled: true
+
   # Application custom configuration
 app:
+  openapi:
+    title: ${APP_OPENAPI_TITLE:AI Interview API}
+    version: ${APP_OPENAPI_VERSION:v1}
+    description: ${APP_OPENAPI_DESCRIPTION:AI 面试平台后端接口文档}
   ai:
     # 结构化输出重试次数（用于 BeanOutputConverter 解析失败时的业务层重试）
     structured-max-attempts: ${APP_AI_STRUCTURED_MAX_ATTEMPTS:2}
@@ -131,6 +143,10 @@ app:
       - application/msword
       - application/vnd.openxmlformats-officedocument.wordprocessingml.document
       - text/plain
+    analysis:
+      prompt:
+        system: ${APP_RESUME_ANALYSIS_PROMPT_SYSTEM:classpath:prompts/resume-analysis-system.st}
+        user: ${APP_RESUME_ANALYSIS_PROMPT_USER:classpath:prompts/resume-analysis-user.st}
 
     # RustFS (S3兼容) 存储配置
   storage:

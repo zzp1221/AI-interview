@@ -11,9 +11,9 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
 
 # 2. 安装依赖
-# npm install -g pnpm: 全局安装 pnpm 包管理器
+# 安装 package.json 指定的 pnpm 版本。
 # --frozen-lockfile: 严格按照 pnpm-lock.yaml 安装依赖，确保版本一致性（CI环境标准做法）
-RUN npm install -g pnpm && pnpm install --frozen-lockfile
+RUN npm install -g pnpm@10.26.2 && pnpm install --frozen-lockfile
 
 # 3. 复制源代码并构建
 COPY . .
